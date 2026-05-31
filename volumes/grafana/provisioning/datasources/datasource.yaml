@@ -1,0 +1,16 @@
+apiVersion: 1
+
+datasources:
+  - name: TimescaleDB
+    type: postgres
+    uid: eb458074-bc28-4ff3-8218-ef628f0d57cf
+    url: timescaledb:5432
+    database: iotdb
+    user: admin
+    secureJsonData:
+      password: ***SUPPRIME***
+    jsonData:
+      sslmode: 'disable'
+      postgresVersion: 14
+      timescaledb: true
+    editable: true

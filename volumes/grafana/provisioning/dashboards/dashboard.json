@@ -1,0 +1,80 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "raffinerie-iot-dashboard",
+    "title": "Dashboard Raffinerie IoT",
+    "tags": [ "iot", "raffinerie" ],
+    "timezone": "browser",
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "5s",
+    "panels": [
+      {
+        "title": "Température (°C)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "eb458074-bc28-4ff3-8218-ef628f0d57cf" },
+        "targets": [
+          {
+            "rawSql": "SELECT timestamp AS \"time\", valeur AS \"temperature\" FROM mesures_filtrees WHERE type_capteur = 'temperature' ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "title": "Pression (bar)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "eb458074-bc28-4ff3-8218-ef628f0d57cf" },
+        "targets": [
+          {
+            "rawSql": "SELECT timestamp AS \"time\", valeur AS \"pression\" FROM mesures_filtrees WHERE type_capteur = 'pression' ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "title": "Vibration (mm/s)",
+        "type": "timeseries",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "eb458074-bc28-4ff3-8218-ef628f0d57cf" },
+        "targets": [
+          {
+            "rawSql": "SELECT timestamp AS \"time\", valeur AS \"vibration\" FROM mesures_filtrees WHERE type_capteur = 'vibration' ORDER BY 1",
+            "format": "time_series",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "title": "Alertes IA (Seuils)",
+        "type": "table",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "eb458074-bc28-4ff3-8218-ef628f0d57cf" },
+        "targets": [
+          {
+            "rawSql": "SELECT timestamp AS \"Heure\", machine_id AS \"Machine\", type_capteur AS \"Capteur\", valeur AS \"Valeur\", prediction_panne AS \"Message\" FROM predictions_ia ORDER BY timestamp DESC",
+            "format": "table",
+            "refId": "A"
+          }
+        ]
+      },
+      {
+        "title": "Prédictions IA (Random Forest - Anomalies)",
+        "type": "table",
+        "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+        "datasource": { "type": "grafana-postgresql-datasource", "uid": "eb458074-bc28-4ff3-8218-ef628f0d57cf" },
+        "targets": [
+          {
+            "rawSql": "SELECT timestamp AS \"Heure\", machine_id AS \"Machine\", temperature, pression, vibration, message FROM predictions_ml ORDER BY timestamp DESC",
+            "format": "table",
+            "refId": "A"
+          }
+        ]
+      }
+    ]
+  },
+  "overwrite": true
+}
