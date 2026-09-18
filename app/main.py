@@ -1,4 +1,5 @@
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import psycopg2
@@ -6,10 +7,34 @@ from psycopg2.extras import RealDictCursor
 import os
 import smtplib
 import docker
+import base64
+import secrets
 from email.mime.text import MIMEText
 from datetime import datetime
 
 app = FastAPI(title="Raffinerie IoT Management")
+
+SHARE_USERNAME = os.getenv("SHARE_USERNAME")
+SHARE_PASSWORD = os.getenv("SHARE_PASSWORD")
+
+@app.middleware("http")
+async def protect_shared_access(request: Request, call_next):
+    """Require Basic authentication when the app is exposed through a tunnel."""
+    if SHARE_USERNAME and SHARE_PASSWORD:
+        authorization = request.headers.get("Authorization", "")
+        if authorization.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(authorization[6:]).decode("utf-8")
+                username, password = decoded.split(":", 1)
+                if secrets.compare_digest(username, SHARE_USERNAME) and secrets.compare_digest(password, SHARE_PASSWORD):
+                    return await call_next(request)
+            except (ValueError, UnicodeDecodeError):
+                pass
+        return Response(
+            status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="Raffinerie IoT"'},
+        )
+    return await call_next(request)
 
 # Client Docker pour gérer les pipelines
 try:

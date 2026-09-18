@@ -8,7 +8,7 @@ datasources:
     database: iotdb
     user: admin
     secureJsonData:
-      password: ***SUPPRIME***
+      password: ${DB_PASS}
     jsonData:
       sslmode: 'disable'
       postgresVersion: 14

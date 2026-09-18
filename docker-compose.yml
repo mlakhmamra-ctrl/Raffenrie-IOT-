@@ -77,15 +77,15 @@ services:
       - spark_ivy:/home/spark/.ivy2
 
   minio:
-    image: minio/minio:latest
-    container_name: minio
+    image: quay.io/minio/aistor/minio:RELEASE.2026-03-26T21-24-40Z
+    container_name: raffinerie-minio
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: ***SUPPRIME***
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "9002:9000"
+      - "9003:9001"
     volumes:
       - minio_data:/data
     networks:
@@ -100,10 +100,11 @@ services:
       POSTGRES_PASSWORD: ${DB_PASS}
       POSTGRES_DB: ${DB_NAME}
     ports:
-      - "5433:5432"
+      - "5434:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./init-db.sh:/docker-entrypoint-initdb.d/99-init-db.sh
     networks:
       - iot-net
 
@@ -180,8 +181,8 @@ services:
     image: dpage/pgadmin4
     container_name: pgadmin
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@admin.com
-      PGADMIN_DEFAULT_PASSWORD: ***SUPPRIME***
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
     ports:
       - "5050:80"
     depends_on:
@@ -191,10 +192,10 @@ services:
 
   mailhog:
     image: mailhog/mailhog
-    container_name: mailhog
+    container_name: raffinerie-mailhog
     ports:
       - "1025:1025" # SMTP port
-      - "8026:8025" # Web UI (changed from 8025 to 8026)
+      - "8028:8025" # Web UI
     networks:
       - iot-net
 

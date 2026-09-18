@@ -14,6 +14,11 @@ dist/
 
 # Docker
 .dockerignore
+cloudflared.exe
+cloudflared.out
+cloudflared.err
+tunnel.out
+tunnel.err
 
 # Spark/Data
 spark/data/checkpoint_main/

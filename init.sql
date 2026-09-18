@@ -65,11 +65,12 @@ CREATE TABLE IF NOT EXISTS predictions_ml (
 
 -- Table des logs d'erreurs
 CREATE TABLE IF NOT EXISTS error_logs (
-    id SERIAL PRIMARY KEY,
-    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    id SERIAL,
+    timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     service VARCHAR(50),
     error_message TEXT,
-    raw_data TEXT
+    raw_data TEXT,
+    PRIMARY KEY (id, timestamp)
 );
 
 -- Conversion en hypertables TimescaleDB pour les performances temporelles
@@ -80,8 +81,6 @@ SELECT create_hypertable('predictions_ml', 'timestamp', if_not_exists => TRUE);
 SELECT create_hypertable('error_logs', 'timestamp', if_not_exists => TRUE);
 
 -- Insertion des données par défaut
-INSERT INTO users (username, password, role) VALUES ('admin', '***SUPPRIME***', 'admin') ON CONFLICT (username) DO NOTHING;
-
 INSERT INTO alert_rules (type_capteur, seuil_critique, seuil_prevention, message_alerte) VALUES
 ('temperature', 130.0, 110.0, 'Surchauffe détectée'),
 ('vibration', 4.5, 3.5, 'Vibration anormale'),

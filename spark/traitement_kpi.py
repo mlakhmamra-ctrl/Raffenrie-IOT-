@@ -15,8 +15,8 @@ schema = StructType() \
 spark = SparkSession.builder \
     .appName("raffinerie-iot") \
     .master("local[*]") \
-    .config("spark.hadoop.fs.s3a.access.key", "minio") \
-    .config("spark.hadoop.fs.s3a.secret.key", "***SUPPRIME***") \
+    .config("spark.hadoop.fs.s3a.access.key", os.getenv("MINIO_ROOT_USER")) \
+    .config("spark.hadoop.fs.s3a.secret.key", os.getenv("MINIO_ROOT_PASSWORD")) \
     .config("spark.hadoop.fs.s3a.endpoint", "http://minio:9000") \
     .config("spark.hadoop.fs.s3a.path.style.access", "true") \
     .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem") \
@@ -49,6 +49,7 @@ df = spark.readStream.format("kafka") \
     .option("kafka.bootstrap.servers", os.getenv("KAFKA_HOST", "kafka:29092")) \
     .option("subscribe", "sensor-data") \
     .option("startingOffsets", "latest") \
+    .option("failOnDataLoss", "false") \
     .load()
 
 # 4. Décodage avec gestion d'erreurs

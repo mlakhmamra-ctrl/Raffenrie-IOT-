@@ -24,9 +24,19 @@ Ce projet est une solution complète de surveillance et de maintenance prédicti
 4. **Accéder aux services** :
    - **Dashboard Grafana** : `http://localhost:3000` (voir .env)
    - **API Management** : `http://localhost:8000`
-   - **MailHog (Emails de test)** : `http://localhost:8026`
+   - **MailHog (Emails de test)** : `http://localhost:8028`
    - **PgAdmin** : `http://localhost:5050`
    - **Spark Master UI** : `http://localhost:8080`
+   - **Console MinIO** : `http://localhost:9003`
+
+## Configuration des accès
+
+Copiez `.env.example` vers `.env`, puis renseignez des identifiants uniques
+avant de démarrer la plateforme. Ne publiez jamais votre fichier `.env`.
+
+Pour exposer l'application via un tunnel de partage, définissez aussi
+`SHARE_USERNAME` et `SHARE_PASSWORD`. Ces variables activent une
+authentification HTTP supplémentaire avant l'écran de connexion.
 
 ## 📊 Fonctionnement
 
