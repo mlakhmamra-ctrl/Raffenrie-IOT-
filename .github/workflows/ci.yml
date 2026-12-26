@@ -27,7 +27,7 @@ jobs:
       - run: >-
           docker run --rm -v "$PWD:/src:ro" -w /src raffinerie-spark bash -c
           "pip install -q pytest==8.3.4 && PYTHONPATH=/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
-          python3 -m pytest -p no:cacheprovider tests/test_spark.py"
+          python3 -m pytest -p no:cacheprovider tests/test_spark.py tests/test_checkpoints.py"
 
   compose:
     runs-on: ubuntu-latest

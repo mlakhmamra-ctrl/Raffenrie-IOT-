@@ -18,7 +18,13 @@ SCHEMA = (
 # Plages physiquement plausibles : au-delà, c'est le capteur qui est en cause.
 PLAGES_VALIDES = {"temperature": (0, 250), "vibration": (0, 20), "pression": (0, 50)}
 CAPTEURS = ["temperature", "pression", "vibration"]
-FEATURES = [f"{t}{s}" for t in CAPTEURS for s in ("", "_dispersion", "_tendance")]
+
+
+def variables(capteurs):
+    return [f"{t}{s}" for t in capteurs for s in ("", "_dispersion", "_tendance")]
+
+
+FEATURES = variables(CAPTEURS)
 FENETRE, PAS = "30 seconds", "5 seconds"
 MESURES_MINIMUM = 5  # par capteur et par fenêtre
 SEUIL_RISQUE = 0.5
@@ -82,13 +88,13 @@ def alertes_seuils(mesures: DataFrame, regles: dict) -> DataFrame:
     return mesures.withColumn("prediction_panne", message).filter("prediction_panne IS NOT NULL")
 
 
-def fenetres_ml(mesures: DataFrame) -> DataFrame:
+def fenetres_ml(mesures: DataFrame, noms=tuple(CAPTEURS)) -> DataFrame:
     """Résume les 30 dernières secondes de chaque machine, toutes les 5 secondes.
 
     Niveau, dispersion et tendance par capteur. Utilisée telle quelle par
     l'entraînement et par le streaming : les deux voient les mêmes grandeurs.
     """
-    capteurs = [(t, F.when(F.col("type_capteur") == t, F.col("valeur"))) for t in CAPTEURS]
+    capteurs = [(t, F.when(F.col("type_capteur") == t, F.col("valeur"))) for t in noms]
     secondes = F.col("timestamp").cast("double")
     agregats = [
         agregat
@@ -107,9 +113,9 @@ def fenetres_ml(mesures: DataFrame) -> DataFrame:
     return (
         mesures.groupBy(F.window("timestamp", FENETRE, PAS), "machine_id")
         .agg(*agregats)
-        .filter(" AND ".join(f"{t}_nb >= {MESURES_MINIMUM}" for t in CAPTEURS))
-        .na.drop(subset=FEATURES)
-        .select(F.col("window.end").alias("timestamp"), "machine_id", *FEATURES)
+        .filter(" AND ".join(f"{t}_nb >= {MESURES_MINIMUM}" for t in noms))
+        .na.drop(subset=variables(noms))
+        .select(F.col("window.end").alias("timestamp"), "machine_id", *variables(noms))
     )
 
 

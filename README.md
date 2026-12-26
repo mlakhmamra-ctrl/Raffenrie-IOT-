@@ -26,6 +26,10 @@ flowchart LR
 | `app/` | API et interface web |
 | `volumes/` | Configuration de Mosquitto, Grafana et du filtre Docker |
 
+Six machines produisent environ 9 mesures par seconde : un simple programme Python suffirait.
+Kafka et Spark sont un choix d'apprentissage, qui permet aussi de répartir la charge sur plusieurs
+serveurs si le nombre de machines augmente fortement.
+
 ## Démarrage
 
 Prérequis : Docker avec Compose 2.24 ou plus, et environ 6 Go de mémoire libre.
@@ -63,8 +67,18 @@ docker compose up -d --build
 Les mesures brutes de plus de 90 jours sont supprimées automatiquement (`RETENTION_JOURS`, 0 pour
 tout garder). Les alertes, prédictions et KPI sont conservés.
 
-Spark reprend depuis ses checkpoints après un arrêt. La garantie est « au moins une fois » :
-un lot interrompu pendant son écriture peut être enregistré deux fois.
+## Fiabilité
+
+- **Kafka ou le bridge s'arrête** : un message n'est acquitté qu'après confirmation de Kafka.
+  Mosquitto garde les autres et les renvoie. Testé en coupant Kafka une minute, puis le bridge :
+  aucune mesure perdue.
+- **Arrêt brutal** : Spark reprend depuis ses checkpoints. S'ils sont incomplets, il revient seul
+  au dernier lot sain ; les fichiers abîmés sont mis de côté, pas supprimés.
+- **Plus aucune mesure** : un e-mail part après environ 4 minutes, puis un autre au retour.
+
+La garantie est « au moins une fois » : un lot interrompu pendant son écriture peut être
+enregistré deux fois. Au-delà de 100 000 messages en attente (environ 3 heures pour 6 machines),
+Mosquitto abandonne les nouveaux.
 
 ## Interface
 
@@ -107,6 +121,31 @@ indique la cause.
 
 **Limite :** ces chiffres ne valent que pour la simulation, où chaque panne a une signature
 nette. Ils ne préjugent pas des résultats sur de vrais équipements.
+
+### Essai sur une vraie pompe
+
+La même méthode a été évaluée sur [SKAB](https://github.com/waico/SKAB), un banc d'essai public :
+34 essais avec vannes fermées, fuites, cavitation et déséquilibre du rotor. Chaque essai est testé
+par un modèle qui ne l'a jamais vu.
+
+| Random Forest réentraîné sur SKAB | Anomalies détectées | Fausses alertes | F1 |
+|---|---|---|---|
+| Température, pression, vibration | 21 % | 6 % | 0,31 |
+| Les mêmes **et le débit** | **69 %** | 6 % | **0,76** |
+
+Les pourcentages portent sur les fenêtres de 30 secondes. Les niveaux sont exprimés en écart à la
+première minute de l'essai.
+
+**Conclusion : les trois capteurs du projet ne suffisent pas sur ce banc ; le débit est le premier
+capteur à ajouter.** L'essai porte sur un seul banc et mesure la détection d'une anomalie en cours,
+pas son annonce à l'avance.
+
+Pour refaire l'essai, avec les données de SKAB dans `skab/` :
+
+```bash
+docker run --rm -v "$PWD/skab/data:/skab:ro" raffinerie-iot-spark \
+  /opt/spark/bin/spark-submit --master "local[4]" --driver-memory 2g evaluer_reel.py /skab
+```
 
 ## Brancher de vrais capteurs
 

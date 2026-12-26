@@ -244,3 +244,39 @@ def test_initialisation_hache_les_anciens_mots_de_passe(cur, monkeypatch):
     maj = [p for s, p in cur.requetes if s.startswith("UPDATE users")]
     assert len(maj) == 1 and maj[0][1] == 1
     assert "en-clair" not in str(maj) and "secret-admin" not in str(cur.requetes)
+
+
+def test_veilleur_un_seul_email_puis_retour(monkeypatch):
+    emails = []
+    monkeypatch.setattr(main, "envoyer_email", lambda sujet, _: emails.append(sujet))
+    v = main.Veilleur()
+    v.verifier(3, 0)
+    v.verifier(70, 10)
+    v.verifier(50000, 100)
+    assert emails == []  # la chaîne a le temps de démarrer
+    v.verifier(None, 190)
+    v.verifier(400, 500)
+    assert len(emails) == 1 and "plus aucune mesure" in emails[0]
+    v.verifier(2, 600)
+    v.verifier(2, 700)
+    assert len(emails) == 2 and "RETOUR" in emails[1]
+
+
+def test_veilleur_reessaie_si_l_email_echoue(monkeypatch):
+    def panne(*_):
+        raise OSError("smtp")
+
+    v = main.Veilleur()
+    v.verifier(None, 0)
+    monkeypatch.setattr(main, "envoyer_email", panne)
+    with pytest.raises(OSError):
+        v.verifier(None, 200)
+    assert not v.alerte
+
+
+def test_age_inconnu_si_base_indisponible(monkeypatch):
+    def curseur():
+        raise main.db.BaseIndisponible
+
+    monkeypatch.setattr(main.db, "curseur", curseur)
+    assert main.age_derniere_mesure() is None

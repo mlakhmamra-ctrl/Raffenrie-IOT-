@@ -29,3 +29,6 @@ Thumbs.db
 tmp/
 .pytest_cache/
 .ruff_cache/
+
+# Données publiques de SKAB (GPL-3.0), non redistribuées
+skab/
