@@ -1,266 +1,342 @@
-from fastapi import FastAPI, HTTPException, Depends, Request
-from fastapi.responses import Response
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-import psycopg2
-from psycopg2.extras import RealDictCursor
-import os
-import smtplib
-import docker
+"""API de gestion de la raffinerie : capteurs, règles, alertes et pipelines."""
 import base64
+import logging
+import os
 import secrets
-from email.mime.text import MIMEText
-from datetime import datetime
+import smtplib
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Literal, Optional
 
-app = FastAPI(title="Raffinerie IoT Management")
+import docker
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+import db
+from security import (
+    HACHE_FACTICE,
+    LimiteurTentatives,
+    creer_session,
+    lire_session,
+    verifier_mot_de_passe,
+)
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("raffinerie.api")
 
 SHARE_USERNAME = os.getenv("SHARE_USERNAME")
 SHARE_PASSWORD = os.getenv("SHARE_PASSWORD")
+INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN")
+SESSION_SECRET = os.getenv("SESSION_SECRET")
+if not SESSION_SECRET:
+    SESSION_SECRET = secrets.token_hex(32)
+    log.warning("SESSION_SECRET absent : les sessions seront perdues au redémarrage")
+
+COOKIE = "session"
+DUREE_SESSION = 8 * 3600
+PIPELINES = ["simulateur", "bridge", "spark-streaming", "spark-train"]
+limiteur = LimiteurTentatives()
+
+
+@asynccontextmanager
+async def cycle_de_vie(_: FastAPI):
+    db.initialiser()
+    yield
+
+
+app = FastAPI(title="Raffinerie IoT Management", version="3.0.0", lifespan=cycle_de_vie)
+
+
+def _egal(a: str, b: str) -> bool:
+    return secrets.compare_digest(a.encode(), b.encode())
+
+
+def _jeton_interne_valide(jeton: Optional[str]) -> bool:
+    return bool(INTERNAL_API_TOKEN and jeton and _egal(jeton, INTERNAL_API_TOKEN))
+
+
+def _basic_valide(entete: str) -> bool:
+    if not entete.startswith("Basic "):
+        return False
+    try:
+        nom, mdp = base64.b64decode(entete[6:]).decode("utf-8").split(":", 1)
+    except ValueError:
+        return False
+    return _egal(nom, SHARE_USERNAME) and _egal(mdp, SHARE_PASSWORD)
+
 
 @app.middleware("http")
-async def protect_shared_access(request: Request, call_next):
-    """Require Basic authentication when the app is exposed through a tunnel."""
-    if SHARE_USERNAME and SHARE_PASSWORD:
-        authorization = request.headers.get("Authorization", "")
-        if authorization.startswith("Basic "):
-            try:
-                decoded = base64.b64decode(authorization[6:]).decode("utf-8")
-                username, password = decoded.split(":", 1)
-                if secrets.compare_digest(username, SHARE_USERNAME) and secrets.compare_digest(password, SHARE_PASSWORD):
-                    return await call_next(request)
-            except (ValueError, UnicodeDecodeError):
-                pass
-        return Response(
-            status_code=401,
-            headers={"WWW-Authenticate": 'Basic realm="Raffinerie IoT"'},
-        )
-    return await call_next(request)
+async def proteger_acces_partage(request: Request, call_next):
+    """Authentification Basic supplémentaire lors d'un partage par tunnel."""
+    exempte = request.url.path == "/api/health" or (
+        request.url.path == "/api/notify"
+        and _jeton_interne_valide(request.headers.get("X-Internal-Token"))
+    )
+    if SHARE_USERNAME and SHARE_PASSWORD and not exempte:
+        if not _basic_valide(request.headers.get("Authorization", "")):
+            return Response(
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="Raffinerie IoT"'},
+            )
+    reponse = await call_next(request)
+    reponse.headers["X-Content-Type-Options"] = "nosniff"
+    reponse.headers["X-Frame-Options"] = "DENY"
+    reponse.headers["Referrer-Policy"] = "same-origin"
+    return reponse
 
-# Client Docker pour gérer les pipelines
-try:
-    docker_client = docker.from_env()
-except Exception as e:
-    print(f"Erreur Docker: {e}")
-    docker_client = None
 
-PIPELINES = ["simulateur", "bridge", "spark-streaming", "spark-train"]
+@app.exception_handler(db.BaseIndisponible)
+async def base_indisponible(_: Request, __: db.BaseIndisponible):
+    return JSONResponse(status_code=503, content={"detail": "Base de données indisponible"})
 
-# Configuration DB via variables d'environnement
-DB_CONFIG = {
-    "host": os.getenv("DB_HOST", "timescaledb"),
-    "database": os.getenv("DB_NAME", "iotdb"),
-    "user": os.getenv("DB_USER", "admin"),
-    "password": os.getenv("DB_PASS"),
-    "port": 5432
-}
 
-def get_db_conn():
-    try:
-        conn = psycopg2.connect(**DB_CONFIG)
-        return conn
-    except Exception as e:
-        print(f"Erreur DB: {e}")
-        return None
+# --- Modèles ---
+TypeCapteur = Literal["temperature", "pression", "vibration"]
+Identifiant = r"^[A-Za-z0-9_-]+$"
 
-# Modèles Pydantic
-class UserLogin(BaseModel):
-    username: str
-    password: str
 
-class SensorMetadata(BaseModel):
-    machine_id: str
-    type_capteur: str
-    unite: str
-    description: str
+class Connexion(BaseModel):
+    username: str = Field(min_length=1, max_length=50)
+    password: str = Field(min_length=1, max_length=255)
 
-class AlertRule(BaseModel):
-    type_capteur: str
-    seuil_critique: float
-    seuil_prevention: float
-    message_alerte: str
 
-# --- ENDPOINTS ---
+class Capteur(BaseModel):
+    machine_id: str = Field(pattern=Identifiant, max_length=50)
+    type_capteur: TypeCapteur
+    unite: str = Field(min_length=1, max_length=20)
+    description: str = Field(default="", max_length=500)
 
-@app.get("/api/pipelines")
-async def get_pipelines():
-    if not docker_client:
-        return []
-    
-    pipeline_status = []
-    for name in PIPELINES:
-        try:
-            container = docker_client.containers.get(name)
-            pipeline_status.append({
-                "name": name,
-                "status": container.status,
-                "state": container.attrs['State']
-            })
-        except docker.errors.NotFound:
-            pipeline_status.append({"name": name, "status": "not_found"})
-        except Exception as e:
-            pipeline_status.append({"name": name, "status": "error", "detail": str(e)})
-    return pipeline_status
 
-@app.post("/api/pipelines/{name}/start")
-async def start_pipeline(name: str):
-    if not docker_client:
-        raise HTTPException(status_code=500, detail="Docker client not available")
-    if name not in PIPELINES:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
-    
-    try:
-        container = docker_client.containers.get(name)
-        container.start()
-        return {"status": "success", "message": f"Pipeline {name} started"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+class Regle(BaseModel):
+    seuil_critique: float = Field(ge=0, le=1000)
+    seuil_prevention: float = Field(ge=0, le=1000)
+    message_alerte: str = Field(default="", max_length=500)
 
-@app.post("/api/pipelines/{name}/stop")
-async def stop_pipeline(name: str):
-    if not docker_client:
-        raise HTTPException(status_code=500, detail="Docker client not available")
-    if name not in PIPELINES:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
-    
-    try:
-        container = docker_client.containers.get(name)
-        container.stop()
-        return {"status": "success", "message": f"Pipeline {name} stopped"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+class Notification(BaseModel):
+    machine_id: str = Field(pattern=Identifiant, max_length=50)
+    message: str = Field(max_length=500)
+    severity: Literal["INFO", "WARNING", "CRITICAL"]
+
+
+# --- Authentification ---
+def utilisateur(request: Request) -> dict:
+    session = lire_session(request.cookies.get(COOKIE, ""), SESSION_SECRET)
+    if not session:
+        raise HTTPException(401, "Authentification requise")
+    return session
+
+
+def administrateur(user: dict = Depends(utilisateur)) -> dict:
+    if user["role"] != "admin":
+        raise HTTPException(403, "Réservé aux administrateurs")
+    return user
+
 
 @app.post("/api/login")
-async def login(user: UserLogin):
-    conn = get_db_conn()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT * FROM users WHERE username = %s AND password = %s", (user.username, user.password))
-    db_user = cur.fetchone()
-    cur.close()
-    conn.close()
-    if db_user:
-        return {"status": "success", "user": {"username": db_user['username'], "role": db_user['role']}}
-    raise HTTPException(status_code=401, detail="Identifiants incorrects")
-
-@app.get("/api/sensors")
-async def get_sensors():
-    conn = get_db_conn()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT * FROM metadata_sensors")
-    sensors = cur.fetchall()
-    cur.close()
-    conn.close()
-    return sensors
-
-@app.post("/api/sensors")
-async def add_sensor(sensor: SensorMetadata):
-    conn = get_db_conn()
-    cur = conn.cursor()
-    cur.execute(
-        "INSERT INTO metadata_sensors (machine_id, type_capteur, unite, description) VALUES (%s, %s, %s, %s)",
-        (sensor.machine_id, sensor.type_capteur, sensor.unite, sensor.description)
+def login(identifiants: Connexion, request: Request, response: Response):
+    cle = (request.client.host if request.client else "", identifiants.username)
+    if limiteur.est_bloque(cle):
+        raise HTTPException(429, "Trop de tentatives, réessayez dans quelques minutes")
+    with db.curseur() as cur:
+        cur.execute(
+            "SELECT username, password, role FROM users WHERE username = %s",
+            (identifiants.username,),
+        )
+        trouve = cur.fetchone()
+    valide = verifier_mot_de_passe(
+        identifiants.password, trouve["password"] if trouve else HACHE_FACTICE
     )
-    conn.commit()
-    cur.close()
-    conn.close()
+    if not (trouve and valide):
+        limiteur.echec(cle)
+        raise HTTPException(401, "Identifiants incorrects")
+    limiteur.succes(cle)
+    https = "https" in (request.url.scheme, request.headers.get("X-Forwarded-Proto"))
+    response.set_cookie(
+        COOKIE,
+        creer_session(trouve["username"], trouve["role"], SESSION_SECRET, DUREE_SESSION),
+        max_age=DUREE_SESSION,
+        httponly=True,
+        samesite="strict",
+        secure=https,
+    )
+    return {"username": trouve["username"], "role": trouve["role"]}
+
+
+@app.post("/api/logout")
+def logout(response: Response):
+    response.delete_cookie(COOKIE)
     return {"status": "success"}
 
-@app.get("/api/rules")
-async def get_rules():
-    conn = get_db_conn()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    cur.execute("SELECT * FROM alert_rules")
-    rules = cur.fetchall()
-    cur.close()
-    conn.close()
-    return rules
 
-@app.put("/api/rules/{rule_id}")
-async def update_rule(rule_id: int, rule: AlertRule):
-    conn = get_db_conn()
-    cur = conn.cursor()
-    cur.execute(
-        "UPDATE alert_rules SET seuil_critique = %s, seuil_prevention = %s, message_alerte = %s WHERE id = %s",
-        (rule.seuil_critique, rule.seuil_prevention, rule.message_alerte, rule_id)
-    )
-    conn.commit()
-    cur.close()
-    conn.close()
+@app.get("/api/me")
+def moi(user: dict = Depends(utilisateur)):
+    return user
+
+
+@app.get("/api/health")
+def sante():
+    with db.curseur() as cur:
+        cur.execute("SELECT 1")
+    return {"status": "ok"}
+
+
+# --- Pipelines ---
+def client_docker():
+    # API bas niveau : elle adresse les conteneurs par nom, seule forme
+    # acceptée par le proxy qui filtre l'accès au démon Docker.
+    return docker.APIClient(base_url=os.getenv("DOCKER_HOST"), version="auto", timeout=40)
+
+
+@app.get("/api/pipelines", dependencies=[Depends(utilisateur)])
+def lister_pipelines():
+    try:
+        client = client_docker()
+    except docker.errors.DockerException as e:
+        log.error("Docker indisponible : %s", e)
+        return [{"name": nom, "status": "unavailable"} for nom in PIPELINES]
+    resultat = []
+    for nom in PIPELINES:
+        try:
+            etat = client.inspect_container(nom)["State"]
+            resultat.append(
+                {"name": nom, "status": etat["Status"], "exit_code": etat.get("ExitCode")}
+            )
+        except docker.errors.NotFound:
+            resultat.append({"name": nom, "status": "not_found"})
+        except docker.errors.DockerException as e:
+            log.error("Lecture de %s impossible : %s", nom, e)
+            resultat.append({"name": nom, "status": "unavailable"})
+    return resultat
+
+
+@app.post("/api/pipelines/{nom}/{action}")
+def piloter_pipeline(
+    nom: str, action: Literal["start", "stop"], user: dict = Depends(administrateur)
+):
+    if nom not in PIPELINES:
+        raise HTTPException(404, "Pipeline inconnu")
+    try:
+        getattr(client_docker(), action)(nom)
+    except docker.errors.NotFound:
+        raise HTTPException(404, "Conteneur introuvable") from None
+    except docker.errors.DockerException as e:
+        log.error("Échec %s sur %s : %s", action, nom, e)
+        raise HTTPException(502, f"Échec de l'action sur {nom}") from None
+    log.info("%s : %s par %s", nom, action, user["username"])
     return {"status": "success"}
+
+
+# --- Capteurs ---
+@app.get("/api/sensors", dependencies=[Depends(utilisateur)])
+def lister_capteurs():
+    with db.curseur() as cur:
+        cur.execute("SELECT * FROM metadata_sensors ORDER BY machine_id, type_capteur")
+        return cur.fetchall()
+
+
+@app.post("/api/sensors", status_code=201, dependencies=[Depends(administrateur)])
+def ajouter_capteur(c: Capteur):
+    with db.curseur() as cur:
+        # WHERE NOT EXISTS : les bases antérieures n'ont pas la contrainte UNIQUE.
+        cur.execute(
+            "INSERT INTO metadata_sensors (machine_id, type_capteur, unite, description) "
+            "SELECT %s, %s, %s, %s WHERE NOT EXISTS "
+            "(SELECT 1 FROM metadata_sensors WHERE machine_id = %s AND type_capteur = %s)",
+            (c.machine_id, c.type_capteur, c.unite, c.description, c.machine_id, c.type_capteur),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(409, "Ce capteur existe déjà")
+    return {"status": "success"}
+
 
 @app.delete("/api/sensors/{machine_id}")
-async def delete_sensor(machine_id: str):
-    conn = get_db_conn()
-    if not conn:
-        raise HTTPException(status_code=500, detail="Database connection error")
-    cur = conn.cursor()
-    try:
-        # Supprime des métadonnées
+def supprimer_machine(machine_id: str, user: dict = Depends(administrateur)):
+    with db.curseur() as cur:
         cur.execute("DELETE FROM metadata_sensors WHERE machine_id = %s", (machine_id,))
-        # Supprime les mesures associées
-        cur.execute("DELETE FROM mesures_filtrees WHERE machine_id = %s", (machine_id,))
-        # Supprime les alertes IA associées
-        cur.execute("DELETE FROM predictions_ia WHERE machine_id = %s", (machine_id,))
-        # Supprime les prédictions ML associées
-        cur.execute("DELETE FROM predictions_ml WHERE machine_id = %s", (machine_id,))
-        
-        conn.commit()
-        cur.close()
-        conn.close()
-        return {"status": "success", "message": f"Asset {machine_id} and associated pipeline data deleted"}
-    except Exception as e:
-        conn.rollback()
-        cur.close()
-        conn.close()
-        raise HTTPException(status_code=500, detail=str(e))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Machine inconnue")
+        for table in ("mesures_filtrees", "predictions_ia", "predictions_ml", "kpi_indicateurs"):
+            cur.execute(f"DELETE FROM {table} WHERE machine_id = %s", (machine_id,))
+    log.info("Machine %s supprimée par %s", machine_id, user["username"])
+    return {"status": "success"}
 
-@app.get("/api/stats")
-async def get_stats():
-    conn = get_db_conn()
-    cur = conn.cursor(cursor_factory=RealDictCursor)
-    # Dernières mesures
-    cur.execute("SELECT * FROM mesures_filtrees ORDER BY timestamp DESC LIMIT 10")
-    measures = cur.fetchall()
-    # Dernières alertes
-    cur.execute("SELECT * FROM predictions_ia ORDER BY timestamp DESC LIMIT 10")
-    alerts = cur.fetchall()
-    cur.close()
-    conn.close()
-    return {"measures": measures, "alerts": alerts}
 
-class AlertNotification(BaseModel):
-    machine_id: str
-    message: str
-    severity: str
+# --- Règles ---
+@app.get("/api/rules", dependencies=[Depends(utilisateur)])
+def lister_regles():
+    with db.curseur() as cur:
+        cur.execute("SELECT * FROM alert_rules ORDER BY id")
+        return cur.fetchall()
+
+
+@app.put("/api/rules/{rule_id}", dependencies=[Depends(administrateur)])
+def modifier_regle(rule_id: int, r: Regle):
+    with db.curseur() as cur:
+        cur.execute("SELECT type_capteur FROM alert_rules WHERE id = %s", (rule_id,))
+        regle = cur.fetchone()
+        if not regle:
+            raise HTTPException(404, "Règle inconnue")
+        # La pression est dangereuse quand elle est basse, les autres quand elles sont hautes.
+        ecart = r.seuil_critique - r.seuil_prevention
+        if (ecart if regle["type_capteur"] != "pression" else -ecart) < 0:
+            raise HTTPException(422, "Le seuil de prévention doit être atteint avant le critique")
+        cur.execute(
+            "UPDATE alert_rules SET seuil_critique = %s, seuil_prevention = %s, "
+            "message_alerte = %s WHERE id = %s",
+            (r.seuil_critique, r.seuil_prevention, r.message_alerte, rule_id),
+        )
+    return {"status": "success"}
+
+
+# --- Données ---
+@app.get("/api/stats", dependencies=[Depends(utilisateur)])
+def statistiques(
+    machine_id: Optional[str] = Query(None, max_length=50), limite: int = Query(12, ge=1, le=200)
+):
+    params = {"m": machine_id, "n": limite}
+    filtre = "WHERE machine_id = %(m)s" if machine_id else ""
+    with db.curseur() as cur:
+        resultat = {}
+        for cle, table in (
+            ("measures", "mesures_filtrees"),
+            ("alerts", "predictions_ia"),
+            ("ml_alerts", "predictions_ml"),
+            ("kpis", "kpi_indicateurs"),
+        ):
+            cur.execute(
+                f"SELECT * FROM {table} {filtre} ORDER BY timestamp DESC LIMIT %(n)s", params
+            )
+            resultat[cle] = cur.fetchall()
+    return resultat
+
 
 @app.post("/api/notify")
-async def send_notification(alert: AlertNotification):
-    smtp_server = os.getenv("SMTP_SERVER", "mailhog")
-    smtp_port = int(os.getenv("SMTP_PORT", 1025))
-    recipient = os.getenv("ALERT_EMAIL_RECIPIENT", "operator@raffinerie.com")
-    
-    msg_body = f"""
-    🛑 ALERTE CRITIQUE - RAFFINERIE IOT
-    -----------------------------------
-    DATE: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
-    MACHINE: {alert.machine_id}
-    MESSAGE: {alert.message}
-    SÉVÉRITÉ: {alert.severity}
-    -----------------------------------
-    Action requise immédiate sur le terminal de contrôle.
-    """
-    
-    msg = MIMEText(msg_body)
-    msg['Subject'] = f"🚨 ALERTE {alert.severity}: {alert.machine_id}"
-    msg['From'] = "system@raffinerie.io"
-    msg['To'] = recipient
-
+def notifier(n: Notification, x_internal_token: Optional[str] = Header(None)):
+    """Appelé par Spark uniquement, avec le jeton interne partagé."""
+    if not _jeton_interne_valide(x_internal_token):
+        raise HTTPException(401, "Jeton interne invalide")
+    msg = EmailMessage()
+    msg["Subject"] = f"ALERTE {n.severity} : {n.machine_id}"
+    msg["From"] = "system@raffinerie.example"
+    msg["To"] = os.getenv("ALERT_EMAIL_RECIPIENT", "operator@example.com")
+    msg.set_content(
+        f"Date : {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC\n"
+        f"Machine : {n.machine_id}\nSévérité : {n.severity}\n\n{n.message}\n"
+    )
     try:
-        with smtplib.SMTP(smtp_server, smtp_port) as server:
-            server.send_message(msg)
-        return {"status": "sent"}
-    except Exception as e:
-        print(f"Erreur SMTP: {e}")
-        return {"status": "error", "detail": str(e)}
+        with smtplib.SMTP(
+            os.getenv("SMTP_SERVER", "mailhog"), int(os.getenv("SMTP_PORT", "1025")), timeout=10
+        ) as smtp:
+            smtp.send_message(msg)
+    except OSError as e:
+        log.error("Envoi SMTP impossible : %s", e)
+        raise HTTPException(502, "Envoi de l'e-mail impossible") from None
+    return {"status": "sent"}
 
-# Servir le frontend
-app.mount("/", StaticFiles(directory="static", html=True), name="static")
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

@@ -1,32 +1,78 @@
-services:
+# Les ports ne sont ouverts que sur la machine locale (127.0.0.1).
+x-commun: &commun
+  networks: [iot-net]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
 
+x-db: &db
+  DB_HOST: timescaledb
+  DB_NAME: ${DB_NAME:-iotdb}
+  DB_USER: ${DB_USER:?définir DB_USER dans .env}
+  DB_PASS: ${DB_PASS:?définir DB_PASS dans .env}
+
+x-mqtt: &mqtt
+  MQTT_HOST: mqtt
+  MQTT_USER: ${MQTT_USER:?définir MQTT_USER dans .env}
+  MQTT_PASSWORD: ${MQTT_PASSWORD:?définir MQTT_PASSWORD dans .env}
+
+x-minio: &minio
+  MINIO_ROOT_USER: ${MINIO_ROOT_USER:?définir MINIO_ROOT_USER dans .env}
+  MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?définir MINIO_ROOT_PASSWORD dans .env}
+
+x-spark: &spark
+  <<: *commun
+  image: raffinerie-iot-spark
+  user: root
+  volumes:
+    - spark_data:/data
+
+services:
+  # --- Transport ---
   mqtt:
+    <<: *commun
     image: eclipse-mosquitto:2.0
     container_name: mqtt
-    ports:
-      - "1883:1883"
+    environment: *mqtt
+    command:
+      - sh
+      - -c
+      - >-
+        mosquitto_passwd -b -c /mosquitto/passwd "$$MQTT_USER" "$$MQTT_PASSWORD" &&
+        chown mosquitto:mosquitto /mosquitto/passwd &&
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
+    ports: ["127.0.0.1:1883:1883"]
     volumes:
-      - ./volumes/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf
-    networks:
-      - iot-net
+      - ./volumes/mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -u \"$$MQTT_USER\" -P \"$$MQTT_PASSWORD\" -t health -m ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   zookeeper:
+    <<: *commun
     image: confluentinc/cp-zookeeper:7.4.0
     container_name: zookeeper
-    ports:
-      - "2181:2181"
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
-    networks:
-      - iot-net
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+    healthcheck:
+      test: ["CMD", "cub", "zk-ready", "localhost:2181", "5"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
 
   kafka:
+    <<: *commun
     image: confluentinc/cp-kafka:7.4.0
     container_name: kafka
     depends_on:
-      - zookeeper
-    ports:
-      - "9092:9092"
+      zookeeper: {condition: service_healthy}
+    ports: ["127.0.0.1:9092:9092"]
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
@@ -35,222 +81,228 @@ services:
       KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:29092,PLAINTEXT_HOST://0.0.0.0:9092
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    networks:
-      - iot-net
-
-  spark-master:
-    image: apache/spark:3.4.1
-    container_name: spark-master
-    command: >
-      /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
-    ports:
-      - "7077:7077"
-      - "8080:8080"
-    environment:
-      - SPARK_MASTER_PORT=7077
-      - SPARK_MASTER_OPTS=-Dspark.ui.prometheus.enabled=true -Dspark.metrics.conf=/opt/spark/conf/metrics.properties
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 24
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
     volumes:
-      - ./spark:/app
-      - ./spark/metrics.properties:/opt/spark/conf/metrics.properties
-      - ./spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
-      - spark_ivy:/home/spark/.ivy2
-    networks:
-      - iot-net
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "kafka:29092"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
 
-  spark-worker:
-    image: apache/spark:3.4.1
-    container_name: spark-worker
+  kafka-init:
+    <<: *commun
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: kafka-init
+    restart: on-failure
     depends_on:
-      - spark-master
-    command: >
-      /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
-    environment:
-      - SPARK_WORKER_MEMORY=1G
-      - SPARK_WORKER_CORES=1
-      - SPARK_WORKER_OPTS=-Dspark.ui.prometheus.enabled=true -Dspark.metrics.conf=/opt/spark/conf/metrics.properties
-    networks:
-      - iot-net
-    volumes:
-      - ./spark:/app
-      - ./spark/metrics.properties:/opt/spark/conf/metrics.properties
-      - ./spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
-      - spark_ivy:/home/spark/.ivy2
+      kafka: {condition: service_healthy}
+    command: >-
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists
+      --topic sensor-data --partitions 2 --replication-factor 1
 
-  minio:
-    image: quay.io/minio/aistor/minio:RELEASE.2026-03-26T21-24-40Z
-    container_name: raffinerie-minio
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    ports:
-      - "9002:9000"
-      - "9003:9001"
-    volumes:
-      - minio_data:/data
-    networks:
-      - iot-net
-
+  # --- Stockage ---
   timescaledb:
+    <<: *commun
     image: timescale/timescaledb:2.14.2-pg14
     container_name: timescaledb
-    env_file: .env
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASS}
-      POSTGRES_DB: ${DB_NAME}
-    ports:
-      - "5434:5432"
+      POSTGRES_DB: ${DB_NAME:-iotdb}
+    ports: ["127.0.0.1:${DB_PORT_HOTE:-5434}:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
-      - ./init-db.sh:/docker-entrypoint-initdb.d/99-init-db.sh
-    networks:
-      - iot-net
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # -h : ignore le serveur temporaire utilisé pendant l'initialisation.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
-  grafana:
-    image: grafana/grafana:10.2.3
-    container_name: grafana
+  # Édition libre : l'image « aistor » refuse toute opération S3 sans licence.
+  minio:
+    <<: *commun
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: raffinerie-minio
+    command: server /data --console-address ":9001"
+    environment: *minio
     ports:
-      - "3000:3000"
+      - "127.0.0.1:9002:9000"
+      - "127.0.0.1:9003:9001"
     volumes:
-      - grafana_data:/var/lib/grafana
-      - ./volumes/grafana/provisioning:/etc/grafana/provisioning
-      - ./dashboard.json:/etc/grafana/provisioning/dashboards/dashboard.json
-    networks:
-      - iot-net
-    env_file: .env
+      - minio_archive:/data
 
+  # --- Acquisition ---
   simulateur:
+    <<: *commun
     build: .
+    image: raffinerie-iot-ingestion
     container_name: simulateur
+    command: python simulateur.py
     depends_on:
-      - mqtt
-    command: python -u simulateur_capteurs.py
-    restart: always
-    volumes:
-      - .:/app
-    networks:
-      - iot-net
-    env_file: .env
-
-  prometheus:
-    image: prom/prometheus:latest
-    container_name: prometheus
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
-    ports:
-      - "9090:9090"
-    networks:
-      - iot-net
+      mqtt: {condition: service_healthy}
+      timescaledb: {condition: service_healthy}
+    environment:
+      <<: [*db, *mqtt]
 
   bridge:
+    <<: *commun
     build: .
+    image: raffinerie-iot-ingestion
     container_name: bridge
+    command: python bridge.py
     depends_on:
-      - mqtt
-      - kafka
-    command: python -u mqtt_to_kafka.py
-    restart: always
+      mqtt: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+    environment:
+      <<: *mqtt
+      KAFKA_HOST: kafka:29092
+
+  # --- Traitement ---
+  spark-master:
+    <<: *spark
+    build:
+      context: .
+      dockerfile: spark/Dockerfile
+    container_name: spark-master
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master --host spark-master
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request as u; u.urlopen('http://localhost:8080', timeout=4)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # 3 cœurs : 2 pour le streaming, 1 pour pouvoir réentraîner en parallèle.
+  spark-worker:
+    <<: *spark
+    container_name: spark-worker
+    depends_on:
+      spark-master: {condition: service_healthy}
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    environment:
+      SPARK_WORKER_MEMORY: 2G
+      SPARK_WORKER_CORES: 3
+
+  spark-train:
+    <<: *spark
+    container_name: spark-train
+    restart: "no"
+    depends_on:
+      spark-worker: {condition: service_started}
+      minio: {condition: service_started}
+    environment:
+      <<: *minio
+      MINIO_ENDPOINT: http://minio:9000
+    command: >-
+      /opt/spark/bin/spark-submit --master spark://spark-master:7077
+      --conf spark.cores.max=1 --executor-memory 768m train_model.py
+
+  spark-streaming:
+    <<: *spark
+    container_name: spark-streaming
+    depends_on:
+      spark-worker: {condition: service_started}
+      kafka-init: {condition: service_completed_successfully}
+      webapp: {condition: service_healthy}
+    environment:
+      <<: *db
+      KAFKA_HOST: kafka:29092
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?définir INTERNAL_API_TOKEN dans .env}
+    command: >-
+      /opt/spark/bin/spark-submit --master spark://spark-master:7077
+      --conf spark.cores.max=2 --executor-memory 768m traitement_kpi.py
+
+  # --- Interface ---
+  docker-proxy:
+    <<: *commun
+    image: haproxy:3.0-alpine
+    container_name: docker-proxy
+    user: root
+    networks: [docker-net]
     volumes:
-      - .:/app
-    ports:
-      - "8001:8001"
-    networks:
-      - iot-net
-    env_file: .env
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./volumes/docker-proxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
 
   webapp:
-    image: python:3.9-slim
+    <<: *commun
+    build:
+      context: .
+      dockerfile: app/Dockerfile
     container_name: webapp
-    working_dir: /app
+    networks: [iot-net, docker-net]
     depends_on:
-      - timescaledb
-    command: >
-      sh -c "pip install fastapi uvicorn psycopg2-binary docker && uvicorn main:app --host 0.0.0.0 --port 8000"
+      timescaledb: {condition: service_healthy}
+      docker-proxy: {condition: service_started}
+    environment:
+      <<: *db
+      DOCKER_HOST: tcp://docker-proxy:2375
+      APP_ADMIN_USERNAME: ${APP_ADMIN_USERNAME:?définir APP_ADMIN_USERNAME dans .env}
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:?définir APP_ADMIN_PASSWORD dans .env}
+      SESSION_SECRET: ${SESSION_SECRET:?définir SESSION_SECRET dans .env}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN}
+      RETENTION_JOURS: ${RETENTION_JOURS:-90}
+      SHARE_USERNAME: ${SHARE_USERNAME:-}
+      SHARE_PASSWORD: ${SHARE_PASSWORD:-}
+      SMTP_SERVER: ${SMTP_SERVER:-mailhog}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      ALERT_EMAIL_RECIPIENT: ${ALERT_EMAIL_RECIPIENT:-operator@example.com}
+    ports: ["127.0.0.1:8000:8000"]
+
+  grafana:
+    <<: *commun
+    image: grafana/grafana:10.2.3
+    container_name: grafana
+    depends_on:
+      timescaledb: {condition: service_healthy}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?définir GRAFANA_ADMIN_PASSWORD dans .env}
+      DB_NAME: ${DB_NAME:-iotdb}
+      DB_USER: ${DB_USER}
+      DB_PASS: ${DB_PASS}
+    ports: ["127.0.0.1:3000:3000"]
     volumes:
-      - ./app:/app
-      - /var/run/docker.sock:/var/run/docker.sock
-    ports:
-      - "8000:8000"
-    networks:
-      - iot-net
-    env_file: .env
+      - grafana_data:/var/lib/grafana
+      - ./volumes/grafana/provisioning:/etc/grafana/provisioning:ro
+
+  prometheus:
+    <<: *commun
+    image: prom/prometheus:v2.54.1
+    container_name: prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alertes_prometheus.yml:/etc/prometheus/alertes.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
 
   pgadmin:
-    image: dpage/pgadmin4
+    <<: *commun
+    image: dpage/pgadmin4:8.14
     container_name: pgadmin
     environment:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
-    ports:
-      - "5050:80"
-    depends_on:
-      - timescaledb
-    networks:
-      - iot-net
+    ports: ["127.0.0.1:5050:80"]
 
   mailhog:
-    image: mailhog/mailhog
+    <<: *commun
+    image: mailhog/mailhog:v1.0.1
     container_name: raffinerie-mailhog
-    ports:
-      - "1025:1025" # SMTP port
-      - "8028:8025" # Web UI
-    networks:
-      - iot-net
-
-  spark-train:
-    image: apache/spark:3.4.1
-    container_name: spark-train
-    user: root
-    depends_on:
-      - spark-master
-    volumes:
-      - ./spark:/app
-      - spark_ivy:/home/spark/.ivy2
-    working_dir: /app
-    env_file: .env
-    command: >
-      /bin/bash -c "
-      pip install numpy psycopg2-binary --no-cache-dir &&
-      /opt/spark/bin/spark-submit --master spark://spark-master:7077 /app/train_model.py
-      "
-    networks:
-      - iot-net
-
-  spark-streaming:
-    image: apache/spark:3.4.1
-    container_name: spark-streaming
-    user: root
-    depends_on:
-      - spark-master
-      - kafka
-      - timescaledb
-    restart: always
-    volumes:
-      - ./spark:/app
-      - spark_ivy:/home/spark/.ivy2
-    working_dir: /app
-    env_file: .env
-    command: >
-      /bin/bash -c "
-      pip install numpy psycopg2-binary requests --no-cache-dir &&
-      echo 'Waiting for Kafka...' &&
-      while ! python3 -c 'import socket; socket.create_connection((\"kafka\", 29092), timeout=1)' 2>/dev/null; do
-        sleep 1
-      done &&
-      echo 'Kafka is ready!' &&
-      /opt/spark/bin/spark-submit --master spark://spark-master:7077 --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,org.postgresql:postgresql:42.6.0 /app/traitement_kpi.py
-      "
-    networks:
-      - iot-net
+    ports: ["127.0.0.1:8028:8025"]
 
 networks:
   iot-net:
+  docker-net:
+    internal: true
 
 volumes:
   pgdata:
-  minio_data:
+  minio_archive:
   grafana_data:
-  spark_ivy:
-  spark_models:
+  kafka_data:
+  zookeeper_data:
+  zookeeper_log:
+  spark_data:
