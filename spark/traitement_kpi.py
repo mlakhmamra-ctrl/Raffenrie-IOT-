@@ -12,6 +12,7 @@ from pyspark.ml import PipelineModel
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
+import checkpoints
 import modeles
 from transformations import (
     FEATURES,
@@ -200,6 +201,7 @@ def main():
     mesures = valides(decode).withWatermark("timestamp", "10 seconds")
 
     def lancer(df, nom, fonction, periode):
+        checkpoints.reparer(CHECKPOINTS, nom)
         return (
             df.writeStream.queryName(nom)
             .foreachBatch(fonction)
