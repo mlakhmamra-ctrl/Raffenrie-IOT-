@@ -19,10 +19,10 @@ def lire_courant(racine=RACINE):
         return None
 
 
-def publier(version, metriques, racine=RACINE):
+def publier(version, metriques, features, racine=RACINE):
     temporaire = os.path.join(racine, "courant.json.tmp")
     with open(temporaire, "w", encoding="utf-8") as f:
-        json.dump({"version": version, "metriques": metriques}, f, indent=2)
+        json.dump({"version": version, "features": features, "metriques": metriques}, f, indent=2)
     os.replace(temporaire, os.path.join(racine, "courant.json"))
 
 

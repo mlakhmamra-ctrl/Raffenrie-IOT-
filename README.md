@@ -47,14 +47,17 @@ docker compose up -d --build
 
 ## Fonctionnement
 
-1. **Simulation.** Chaque machine suit un cycle : nominal, dégradation progressive, panne,
-   réparation. Des perturbations passagères imitent un début de panne. Une machine ajoutée
-   dans l'interface est simulée au cycle suivant.
+1. **Simulation.** Une pompe évolue lentement avec sa charge, puis peut développer une usure de
+   palier (vibration, puis chaleur), une fuite (pression) ou une cavitation (pression instable
+   et vibration). **Le temps est accéléré** : une dégradation de plusieurs jours dure quelques
+   minutes. L'interface l'affiche en permanence.
 2. **Validation.** Spark écrit les messages malformés ou hors plage dans `error_logs`.
 3. **Alertes par seuils.** Deux niveaux, prévention et critique, modifiables dans
    l'interface et appliqués au micro-batch suivant.
-4. **Prédiction.** Le modèle évalue chaque machine par fenêtre de 5 secondes. Un e-mail part
-   au plus toutes les 5 minutes par machine.
+4. **Prédiction.** Toutes les 5 secondes, le modèle examine les 30 dernières secondes de chaque
+   machine (niveau, dispersion, tendance) et donne un risque et une cause probable.
+   Un e-mail part pour une prédiction ou un seuil critique, au plus toutes les 5 minutes par
+   machine et par source.
 5. **KPI.** Moyenne et maximum par capteur et par minute, dans `kpi_indicateurs`.
 
 Les mesures brutes de plus de 90 jours sont supprimées automatiquement (`RETENTION_JOURS`, 0 pour
@@ -63,23 +66,54 @@ tout garder). Les alertes, prédictions et KPI sont conservés.
 Spark reprend depuis ses checkpoints après un arrêt. La garantie est « au moins une fois » :
 un lot interrompu pendant son écriture peut être enregistré deux fois.
 
+## Seuils par défaut
+
+| | Prévention | Critique |
+|---|---|---|
+| Température de palier | > 80 °C | > 95 °C |
+| Vibration | > 3,5 mm/s | > 4,5 mm/s |
+| Pression de refoulement | < 11 bar | < 8 bar |
+
+Ce sont des repères généraux, à remplacer par ceux du constructeur. Ils s'appliquent à toutes
+les machines. L'indice de santé de l'interface est un indicateur calculé à partir de ces
+seuils, pas une grandeur physique.
+
 ## Modèle
 
-L'objectif est de signaler une panne en cours ou à moins de 30 secondes. L'évaluation porte
-sur 12 machines simulées absentes de l'entraînement (7 200 fenêtres).
+L'objectif est de signaler une panne en cours ou à moins de 2 minutes en temps simulé.
+L'évaluation porte sur 12 machines simulées absentes de l'entraînement, avec 31 pannes.
 
-| | Précision | Rappel | F1 | Avant-pannes détectées |
-|---|---|---|---|---|
-| Random Forest | 0,955 | 0,928 | **0,941** | 82,7 % |
-| Seuils de prévention | 0,899 | 0,960 | 0,928 | **90,4 %** |
-| Seuils critiques | 0,995 | 0,666 | 0,798 | 20,1 % |
+| | Pannes annoncées 60 s avant | Fausses alertes | F1 |
+|---|---|---|---|
+| Random Forest | 30 / 31 | **0** | **0,943** |
+| Seuils de prévention | 30 / 31 | 18 | 0,892 |
+| Seuils critiques | 6 / 31 | 0 | 0,736 |
 
-Le modèle anticipe bien mieux que les seuils critiques. Face aux seuils de prévention, il
-produit moins de fausses alertes mais manque davantage d'avant-pannes : les deux approches
-se complètent.
+Le modèle prévient aussi souvent que les seuils de prévention, sans leurs fausses alertes, et
+indique la cause.
 
-**Limite :** ces chiffres décrivent des données simulées et ne préjugent pas des résultats
-sur de vrais équipements. Un usage industriel demanderait un historique de pannes réel.
+**Limite :** ces chiffres ne valent que pour la simulation, où chaque panne a une signature
+nette. Ils ne préjugent pas des résultats sur de vrais équipements.
+
+## Brancher de vrais capteurs
+
+1. Dans `.env`, mettre `SIMULATION=0`, et `MQTT_ADRESSE` à l'adresse réseau du serveur.
+2. Publier chaque mesure en MQTT sur `sensors/<machine>/<capteur>` :
+
+   ```json
+   {"machine_id": "P-101", "type_capteur": "pression", "valeur": 12.6, "timestamp": "2026-01-31T08:00:00Z"}
+   ```
+
+   Capteurs : `temperature` (°C), `pression` (bar), `vibration` (mm/s efficaces). Heure en UTC.
+   Au moins 5 mesures par capteur toutes les 30 secondes pour la prédiction.
+3. Relancer `docker compose up -d` et régler les seuils avec un responsable du site.
+
+En mode réel, le simulateur et **le modèle appris sur simulation sont désactivés** ; les alertes
+par seuils restent actives. La prédiction demande un entraînement sur l'historique du site.
+MQTT n'étant pas chiffré, il doit rester sur un réseau industriel isolé.
+
+Cette plateforme aide à la surveillance. Elle ne remplace pas les systèmes de sécurité et
+d'arrêt d'urgence de l'installation.
 
 Pour réentraîner, relancer `spark-train` depuis l'interface. Un modèle dont le F1 est
 inférieur à 0,80 n'est pas publié. Le streaming charge la nouvelle version sans redémarrer.

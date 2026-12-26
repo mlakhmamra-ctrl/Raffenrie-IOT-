@@ -3,44 +3,70 @@ import random
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
 from kafka.errors import KafkaTimeoutError
 
 import bridge
-from physique import DEGRADATION, PANNE, PLAGES, Machine
+from physique import DEGRADATION, PANNE, TYPES_PANNE, Machine
 from simulateur import construire_messages
 
-SEUILS = {"temperature": 130, "vibration": 4.5, "pression": 8}
+CRITIQUES = {
+    "palier": lambda v: v["vibration"] > 4.5 and v["temperature"] > 95,
+    "fuite": lambda v: v["pression"] < 8,
+    "cavitation": lambda v: v["pression"] < 8 or v["vibration"] > 4.5,
+}
 
 
-def test_une_panne_franchit_tous_les_seuils_critiques():
-    """Régression : la vibration simulée plafonnait sous son seuil d'alerte."""
-    machine = Machine(random.Random(1), p_degradation=1, p_perturbation=0)
-    pannes = [v for v in (machine.avancer() for _ in range(500)) if machine.etat == PANNE]
-    assert pannes
-    for v in pannes:
-        assert v["temperature"] > SEUILS["temperature"]
-        assert v["vibration"] > SEUILS["vibration"]
-        assert v["pression"] < SEUILS["pression"]
+def jouer_panne(type_panne, graine=1):
+    machine = Machine(random.Random(graine), p_degradation=0, p_perturbation=0)
+    machine.type_panne = type_panne
+    machine._passer(DEGRADATION, 120, 120)
+    mesures = []
+    while machine.etat in (DEGRADATION, PANNE):
+        mesures.append((machine.etat, machine.avancer()))
+    return mesures
+
+
+@pytest.mark.parametrize("type_panne", TYPES_PANNE)
+def test_chaque_panne_finit_par_franchir_un_seuil_critique(type_panne):
+    mesures = jouer_panne(type_panne)
+    assert not CRITIQUES[type_panne](mesures[0][1])
+    assert CRITIQUES[type_panne](mesures[-2][1])
+
+
+def test_signatures_distinctes():
+    palier, fuite = (jouer_panne(t)[-2][1] for t in ("palier", "fuite"))
+    assert palier["pression"] > 11 and palier["temperature"] > 90
+    assert fuite["pression"] < 8 and fuite["temperature"] < 70 and fuite["vibration"] < 3
+
+
+def test_la_temperature_ne_saute_jamais():
+    """Régression : elle pouvait varier de 20 °C en deux secondes."""
+    machine = Machine(random.Random(4), p_degradation=0.02)
+    t = [machine.avancer()["temperature"] for _ in range(5000)]
+    assert max(abs(a - b) for a, b in zip(t, t[1:])) < 6
+    assert max(t) > 90
+
+
+def test_marche_normale_sous_les_seuils():
+    machine = Machine(random.Random(3), p_degradation=0, p_perturbation=0)
+    for _ in range(5000):
+        v = machine.avancer()
+        assert 40 < v["temperature"] < 65
+        assert 11 < v["pression"] < 14.5
+        assert 0.8 < v["vibration"] < 2.8
 
 
 def test_une_panne_est_toujours_precedee_d_une_degradation():
     machine = Machine(random.Random(2), p_degradation=0.05)
     precedent, vues = machine.etat, 0
-    for _ in range(3000):
+    for _ in range(5000):
         machine.avancer()
         if machine.etat == PANNE and precedent != PANNE:
             assert precedent == DEGRADATION
             vues += 1
         precedent = machine.etat
     assert vues > 5
-
-
-def test_fonctionnement_nominal():
-    machine = Machine(random.Random(3), p_degradation=0, p_perturbation=0)
-    for _ in range(200):
-        for t, v in machine.avancer().items():
-            mini, maxi = PLAGES[t]["nominal"]
-            assert mini <= v <= maxi
 
 
 def test_messages_du_simulateur():

@@ -38,6 +38,9 @@ if not SESSION_SECRET:
 
 COOKIE = "session"
 DUREE_SESSION = 8 * 3600
+# Unité imposée : un seuil en bar n'a aucun sens pour une mesure en psi.
+UNITES = {"temperature": "°C", "pression": "bar", "vibration": "mm/s"}
+SIMULATION = os.getenv("SIMULATION", "1") == "1"
 PIPELINES = ["simulateur", "bridge", "spark-streaming", "spark-train"]
 limiteur = LimiteurTentatives()
 
@@ -107,7 +110,6 @@ class Connexion(BaseModel):
 class Capteur(BaseModel):
     machine_id: str = Field(pattern=Identifiant, max_length=50)
     type_capteur: TypeCapteur
-    unite: str = Field(min_length=1, max_length=20)
     description: str = Field(default="", max_length=500)
 
 
@@ -175,7 +177,7 @@ def logout(response: Response):
 
 @app.get("/api/me")
 def moi(user: dict = Depends(utilisateur)):
-    return user
+    return {**user, "simulation": SIMULATION}
 
 
 @app.get("/api/health")
@@ -247,7 +249,14 @@ def ajouter_capteur(c: Capteur):
             "INSERT INTO metadata_sensors (machine_id, type_capteur, unite, description) "
             "SELECT %s, %s, %s, %s WHERE NOT EXISTS "
             "(SELECT 1 FROM metadata_sensors WHERE machine_id = %s AND type_capteur = %s)",
-            (c.machine_id, c.type_capteur, c.unite, c.description, c.machine_id, c.type_capteur),
+            (
+                c.machine_id,
+                c.type_capteur,
+                UNITES[c.type_capteur],
+                c.description,
+                c.machine_id,
+                c.type_capteur,
+            ),
         )
         if cur.rowcount == 0:
             raise HTTPException(409, "Ce capteur existe déjà")
@@ -312,7 +321,33 @@ def statistiques(
                 f"SELECT * FROM {table} {filtre} ORDER BY timestamp DESC LIMIT %(n)s", params
             )
             resultat[cle] = cur.fetchall()
+        # État présent de chaque machine ; au-delà de 2 minutes, une mesure n'en dit plus rien.
+        cur.execute(
+            "SELECT DISTINCT ON (machine_id, type_capteur) * FROM mesures_filtrees "
+            "WHERE timestamp > (now() AT TIME ZONE 'utc') - INTERVAL '2 minutes' "
+            "ORDER BY machine_id, type_capteur, timestamp DESC"
+        )
+        resultat["latest"] = cur.fetchall()
+        cur.execute(
+            f"SELECT count(*) AS n FROM predictions_ia {filtre} {'AND' if filtre else 'WHERE'} "
+            "prediction_panne LIKE 'ALERTE%%' "
+            "AND timestamp > (now() AT TIME ZONE 'utc') - INTERVAL '5 minutes'",
+            params,
+        )
+        resultat["critiques_5min"] = (cur.fetchone() or {"n": 0})["n"]
     return resultat
+
+
+@app.get("/api/history", dependencies=[Depends(utilisateur)])
+def historique(machine_id: str = Query(max_length=50), minutes: int = Query(10, ge=1, le=60)):
+    with db.curseur() as cur:
+        cur.execute(
+            "SELECT timestamp, type_capteur, valeur FROM mesures_filtrees WHERE machine_id = %s "
+            "AND timestamp > (now() AT TIME ZONE 'utc') - make_interval(mins => %s) "
+            "ORDER BY timestamp",
+            (machine_id, minutes),
+        )
+        return cur.fetchall()
 
 
 @app.post("/api/notify")

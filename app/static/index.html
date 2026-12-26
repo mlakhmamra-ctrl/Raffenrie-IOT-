@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RAFFINERIE IOT | CORE CONTROL</title>
+    <title>Surveillance de raffinerie</title>
     <script src="https://cdn.tailwindcss.com/3.4.16"></script>
     <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
@@ -40,24 +40,24 @@
                 <div class="inline-flex p-4 bg-blue-500/10 rounded-2xl mb-4 text-blue-400 border border-blue-500/20">
                     <i data-lucide="shield-check" class="w-12 h-12"></i>
                 </div>
-                <h1 class="text-4xl font-black tracking-tighter text-white">CORE ACCESS</h1>
-                <p class="text-slate-500 uppercase text-[10px] tracking-[0.3em] mt-2 font-bold font-mono">Industrial IoT Gateway v2.0</p>
+                <h1 class="text-4xl font-black tracking-tighter text-white">CONNEXION</h1>
+                <p class="text-slate-500 uppercase text-[10px] tracking-[0.3em] mt-2 font-bold font-mono">Surveillance de raffinerie</p>
             </div>
             
             <form id="login-form" class="space-y-6">
                 <div class="space-y-2">
-                    <label class="text-[10px] font-bold text-slate-500 uppercase ml-1">Terminal Auth ID</label>
+                    <label class="text-[10px] font-bold text-slate-500 uppercase ml-1">Utilisateur</label>
                     <input id="username" type="text" autocomplete="username" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-xl focus:border-blue-500 outline-none transition-all mono text-blue-400">
                 </div>
                 <div class="space-y-2">
-                    <label class="text-[10px] font-bold text-slate-500 uppercase ml-1">Access Protocol Key</label>
+                    <label class="text-[10px] font-bold text-slate-500 uppercase ml-1">Mot de passe</label>
                     <input id="password" type="password" autocomplete="current-password" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-xl focus:border-blue-500 outline-none transition-all mono text-blue-400">
                 </div>
                 <button type="submit" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-5 rounded-xl transition-all shadow-xl shadow-blue-900/20 flex items-center justify-center gap-3">
-                    INITIALIZE SYSTEM <i data-lucide="power" class="w-5 h-5"></i>
+                    SE CONNECTER <i data-lucide="power" class="w-5 h-5"></i>
                 </button>
             </form>
-            <p id="login-error" class="text-red-500 text-xs mt-6 text-center hidden font-bold mono">ERROR: ACCESS DENIED - INVALID KEY</p>
+            <p id="login-error" class="text-red-500 text-xs mt-6 text-center hidden font-bold mono">Identifiants incorrects</p>
         </div>
     </div>
 
@@ -71,27 +71,27 @@
                     <i data-lucide="activity" class="text-white w-6 h-6"></i>
                 </div>
                 <div>
-                    <h2 class="font-black text-lg leading-tight uppercase tracking-tighter">I-Dashboard</h2>
+                    <h2 class="font-black text-lg leading-tight uppercase tracking-tighter">Raffinerie IoT</h2>
                     <div class="flex items-center gap-1.5">
                         <span class="w-2 h-2 bg-green-500 rounded-full status-blink"></span>
-                        <span class="text-[9px] font-black text-slate-500 uppercase tracking-widest">Core Online</span>
+                        <span class="text-[9px] font-black text-slate-500 uppercase tracking-widest">Connecté</span>
                     </div>
                 </div>
             </div>
 
             <nav class="flex-1 space-y-2">
-                <p class="text-[10px] font-bold text-slate-600 uppercase tracking-widest mb-4 px-4">Menu Principal</p>
+                <p class="text-[10px] font-bold text-slate-600 uppercase tracking-widest mb-4 px-4">Menu</p>
                 <button onclick="showTab('surveillance')" id="tab-surveillance" class="tab-btn active-nav w-full flex items-center gap-4 px-4 py-4 rounded-xl text-slate-400 hover:text-white transition-all font-bold">
-                    <i data-lucide="layout-grid" class="w-5 h-5"></i> Core Monitoring
+                    <i data-lucide="layout-grid" class="w-5 h-5"></i> Surveillance
                 </button>
                 <button onclick="showTab('capteurs')" id="tab-capteurs" class="tab-btn w-full flex items-center gap-4 px-4 py-4 rounded-xl text-slate-400 hover:text-white transition-all font-bold">
-                    <i data-lucide="database" class="w-5 h-5"></i> Asset Registry
+                    <i data-lucide="database" class="w-5 h-5"></i> Machines
                 </button>
                 <button onclick="showTab('regles')" id="tab-regles" class="tab-btn w-full flex items-center gap-4 px-4 py-4 rounded-xl text-slate-400 hover:text-white transition-all font-bold">
-                    <i data-lucide="sliders" class="w-5 h-5"></i> Protocol Config
+                    <i data-lucide="sliders" class="w-5 h-5"></i> Seuils d'alerte
                 </button>
                 <button onclick="showTab('pipelines')" id="tab-pipelines" class="tab-btn w-full flex items-center gap-4 px-4 py-4 rounded-xl text-slate-400 hover:text-white transition-all font-bold">
-                    <i data-lucide="cpu" class="w-5 h-5"></i> Pipeline Orchestrator
+                    <i data-lucide="cpu" class="w-5 h-5"></i> Services
                 </button>
             </nav>
 
@@ -104,7 +104,7 @@
                     </div>
                 </div>
                 <button onclick="logout()" class="w-full py-3 bg-red-500/10 text-red-500 text-[10px] font-black rounded-lg hover:bg-red-500/20 transition-all border border-red-500/20 uppercase tracking-widest">
-                    Terminate Session
+                    Se déconnecter
                 </button>
             </div>
         </aside>
@@ -115,24 +115,24 @@
             <header class="h-20 border-b border-slate-800 flex items-center justify-between px-10 glass">
                 <div class="flex items-center gap-8">
                     <div>
-                        <h3 id="header-title" class="text-2xl font-black tracking-tighter uppercase">Global Overview</h3>
+                        <h3 id="header-title" class="text-2xl font-black tracking-tighter uppercase">Surveillance</h3>
                     </div>
                     <div class="h-8 w-px bg-slate-800"></div>
                     <!-- Machine Selector -->
                     <div class="flex items-center gap-4">
-                        <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Active Asset</span>
+                        <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Machine</span>
                         <select id="machine-selector" onchange="loadAllData()" class="bg-slate-900 border border-slate-800 text-blue-400 mono text-xs p-2 rounded-lg outline-none focus:border-blue-500">
-                            <option value="ALL">ALL ASSETS</option>
+                            <option value="ALL">TOUTES</option>
                         </select>
                     </div>
                     <div class="h-8 w-px bg-slate-800"></div>
                     <div class="flex gap-6">
                         <div class="flex flex-col">
-                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">API Latency</span>
+                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Temps de réponse</span>
                             <span class="mono text-blue-400 text-xs" id="api-latency">--</span>
                         </div>
                         <div class="flex flex-col">
-                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Last Measure</span>
+                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Dernière mesure</span>
                             <span id="data-age" class="mono text-slate-500 text-xs font-bold">--</span>
                         </div>
                     </div>
@@ -140,19 +140,22 @@
                 <div class="flex items-center gap-4">
                     <div class="text-right mr-4">
                         <p id="live-clock" class="mono text-xl font-bold text-white leading-tight">00:00:00</p>
-                        <p class="text-[9px] text-slate-500 font-bold uppercase tracking-widest">Local Time</p>
+                        <p class="text-[9px] text-slate-500 font-bold uppercase tracking-widest">Heure locale</p>
                     </div>
                     <i data-lucide="bell" class="w-5 h-5 text-slate-500"></i>
                 </div>
             </header>
 
+            <div id="bandeau-simulation" class="hidden px-10 py-2 bg-amber-500/10 border-b border-amber-500/30 text-amber-400 text-xs font-bold">
+                DONNÉES SIMULÉES, TEMPS ACCÉLÉRÉ : une panne qui mettrait des jours à se développer se joue ici en quelques minutes.
+            </div>
             <!-- Main Scrollable -->
             <main class="flex-1 overflow-y-auto p-10 bg-[#020617]/50">
                 
                 <!-- KPI Section -->
-                <div id="kpi-grid" class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-10">
+                <div id="kpi-grid" class="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-6 mb-10">
                     <div class="glass p-6 rounded-3xl border-l-4 border-l-orange-500 hover:scale-[1.02] transition-transform">
-                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Thermal Status</p>
+                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Température <span class="carte-machine text-blue-400"></span></p>
                         <div class="flex items-end gap-2">
                             <h4 id="stat-temp" class="text-3xl font-black text-white leading-none mono">--.-</h4>
                             <span class="text-lg font-bold text-slate-600 mb-1">°C</span>
@@ -162,7 +165,7 @@
                         </div>
                     </div>
                     <div class="glass p-6 rounded-3xl border-l-4 border-l-blue-500 hover:scale-[1.02] transition-transform">
-                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Vibration Delta</p>
+                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Vibration <span class="carte-machine text-blue-400"></span></p>
                         <div class="flex items-end gap-2">
                             <h4 id="stat-vib" class="text-3xl font-black text-white leading-none mono">-.--</h4>
                             <span class="text-lg font-bold text-slate-600 mb-1">mm/s</span>
@@ -171,22 +174,28 @@
                             <div id="vib-progress" class="h-full bg-blue-500 transition-all duration-1000" style="width: 0%"></div>
                         </div>
                     </div>
-                    <div class="glass p-6 rounded-3xl border-l-4 border-l-purple-500 hover:scale-[1.02] transition-transform">
-                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Health Index</p>
+                    <div class="glass p-6 rounded-3xl border-l-4 border-l-teal-500 hover:scale-[1.02] transition-transform">
+                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Pression <span class="carte-machine text-blue-400"></span></p>
+                        <div class="flex items-end gap-2">
+                            <h4 id="stat-pres" class="text-3xl font-black text-white leading-none mono">--.-</h4>
+                            <span class="text-lg font-bold text-slate-600 mb-1">bar</span>
+                        </div>
+                        <div class="mt-4 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                            <div id="pres-progress" class="h-full bg-teal-500 transition-all duration-1000" style="width: 0%"></div>
+                        </div>
+                    </div>
+                    <div class="glass p-6 rounded-3xl border-l-4 border-l-purple-500 hover:scale-[1.02] transition-transform" title="Indicateur calculé, pas une mesure physique. Il retient le capteur le plus proche de son seuil : 100 % en régime normal, 50 % au seuil de prévention, 0 % au seuil critique.">
+                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Indice de santé <span class="carte-machine text-blue-400"></span></p>
                         <div class="flex items-end gap-2">
                             <h4 id="stat-health" class="text-3xl font-black text-green-400 leading-none mono">--</h4>
                         </div>
-                        <div class="mt-4 flex gap-1">
-                            <div class="h-1.5 flex-1 bg-green-500 rounded-full"></div>
-                            <div class="h-1.5 flex-1 bg-green-500 rounded-full"></div>
-                            <div class="h-1.5 flex-1 bg-slate-800 rounded-full"></div>
-                        </div>
+                        <div class="mt-4 h-1.5 w-full bg-slate-800 rounded-full overflow-hidden"><div id="health-progress" class="h-full transition-all duration-1000" style="width: 0%"></div></div>
                     </div>
                     <div class="glass p-6 rounded-3xl border-l-4 border-l-red-500 hover:scale-[1.02] transition-transform bg-red-500/5">
-                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Alert Queue</p>
+                        <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Alertes critiques</p>
                         <div class="flex items-end gap-2">
                             <h4 id="stat-alerts" class="text-3xl font-black text-red-500 leading-none mono">0</h4>
-                            <span class="text-xs font-bold text-red-500/50 uppercase mb-1">Last 5 min</span>
+                            <span class="text-xs font-bold text-red-500/50 uppercase mb-1">5 dernières min</span>
                         </div>
                     </div>
                 </div>
@@ -197,15 +206,19 @@
                         <!-- Chart Card -->
                         <div class="xl:col-span-2 glass rounded-3xl p-8">
                             <div class="flex justify-between items-center mb-8">
-                                <h4 class="font-black flex items-center gap-3"><i data-lucide="line-chart" class="text-blue-400"></i> TELEMETRY FLOW</h4>
+                                <h4 class="font-black flex items-center gap-3"><i data-lucide="line-chart" class="text-blue-400"></i> <span>ÉVOLUTION SUR 10 MIN <span id="chart-machine" class="text-blue-400"></span></span></h4>
                                 <div class="flex gap-4">
                                     <div class="flex items-center gap-2">
                                         <span class="w-3 h-3 rounded bg-blue-500"></span>
-                                        <span class="text-[10px] font-bold uppercase text-slate-400">Vibration</span>
+                                        <span class="text-[10px] font-bold uppercase text-slate-400">Vibration (mm/s)</span>
                                     </div>
                                     <div class="flex items-center gap-2">
                                         <span class="w-3 h-3 rounded bg-orange-500"></span>
-                                        <span class="text-[10px] font-bold uppercase text-slate-400">Temperature</span>
+                                        <span class="text-[10px] font-bold uppercase text-slate-400">Température (°C)</span>
+                                    </div>
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-3 h-3 rounded bg-teal-500"></span>
+                                        <span class="text-[10px] font-bold uppercase text-slate-400">Pression (bar)</span>
                                     </div>
                                 </div>
                             </div>
@@ -217,7 +230,7 @@
                         <div class="glass rounded-3xl overflow-hidden flex flex-col border-red-500/10">
                             <div class="p-6 bg-red-500/10 border-b border-red-500/20">
                                 <h4 class="font-black text-red-500 flex items-center gap-3 uppercase tracking-tighter">
-                                    <i data-lucide="zap" class="w-5 h-5"></i> Predictive Analytics
+                                    <i data-lucide="zap" class="w-5 h-5"></i> Alertes et prédictions
                                 </h4>
                             </div>
                             <div id="list-alerts" class="flex-1 p-6 space-y-4 overflow-y-auto max-h-[400px]"></div>
@@ -227,18 +240,18 @@
                     <!-- Live Feed Table -->
                     <div class="glass rounded-3xl overflow-hidden">
                         <div class="p-6 border-b border-slate-800 flex justify-between items-center">
-                            <h4 class="font-black text-sm uppercase tracking-widest text-slate-400">Master Data Stream</h4>
-                            <span class="px-3 py-1 bg-slate-900 border border-slate-800 rounded-full text-[9px] font-black text-blue-400 uppercase tracking-widest">Direct Link</span>
+                            <h4 class="font-black text-sm uppercase tracking-widest text-slate-400">Dernières mesures</h4>
+                            
                         </div>
                         <div class="overflow-x-auto">
                             <table class="w-full border-collapse">
                                 <thead class="bg-slate-900/50 text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">
                                     <tr>
-                                        <th class="p-6 text-left">Asset ID</th>
-                                        <th class="p-6 text-left">Module Type</th>
-                                        <th class="p-6 text-left">Real-Time Data</th>
-                                        <th class="p-6 text-left">Operational Band</th>
-                                        <th class="p-6 text-left">Sync Time</th>
+                                        <th class="p-6 text-left">Machine</th>
+                                        <th class="p-6 text-left">Capteur</th>
+                                        <th class="p-6 text-left">Valeur</th>
+                                        <th class="p-6 text-left">État</th>
+                                        <th class="p-6 text-left">Heure</th>
                                     </tr>
                                 </thead>
                                 <tbody id="table-measures" class="mono text-xs"></tbody>
@@ -252,11 +265,11 @@
                     <div class="glass rounded-3xl p-10">
                         <div class="flex justify-between items-center mb-10">
                             <div>
-                                <h2 class="text-3xl font-black">ASSET REGISTRY</h2>
-                                <p class="text-slate-500 font-bold uppercase text-[10px] tracking-widest mt-2">Hardware Nodes Inventory</p>
+                                <h2 class="text-3xl font-black">MACHINES</h2>
+                                <p class="text-slate-500 font-bold uppercase text-[10px] tracking-widest mt-2">Capteurs enregistrés</p>
                             </div>
                             <button onclick="toggleSensorModal(true)" class="admin-only bg-blue-600 hover:bg-blue-500 text-white px-8 py-4 rounded-2xl font-black transition-all flex items-center gap-3 shadow-lg shadow-blue-900/40">
-                                <i data-lucide="plus-circle"></i> DEPLOY NEW ASSET
+                                <i data-lucide="plus-circle"></i> AJOUTER UN CAPTEUR
                             </button>
                         </div>
                         <div id="table-sensors" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6"></div>
@@ -268,28 +281,19 @@
                     <div class="grid grid-cols-1 lg:grid-cols-2 gap-10">
                         <div class="glass rounded-3xl p-10">
                             <h3 class="text-2xl font-black mb-8 flex items-center gap-3 uppercase tracking-tighter">
-                                <i data-lucide="activity" class="text-green-500"></i> Protocol Thresholds
+                                <i data-lucide="activity" class="text-green-500"></i> Seuils d'alerte
                             </h3>
                             <div id="list-rules" class="space-y-12"></div>
                         </div>
                         <div class="space-y-8">
-                            <div class="bg-slate-950 rounded-3xl p-8 border border-blue-500/20 relative overflow-hidden">
-                                <div class="absolute -right-10 -top-10 opacity-5">
-                                    <i data-lucide="terminal" class="w-48 h-48 text-blue-400"></i>
-                                </div>
-                                <h4 class="text-blue-400 font-black text-xs uppercase tracking-widest mb-6">Pipeline Logic Controller</h4>
-                                <pre class="mono text-[11px] text-blue-300 leading-relaxed">
-[SPARK-ENGINE] INITIALIZING MICRO-BATCH...
-[DATABASE] CONNECTING TO TIMESCALEDB:5432
-[PROTOCOL] FETCHING DYNAMIC RULES...
-[LOGIC] APPLYING CASE WHEN THRESHOLDS
-[SINK] UPDATING PREDICTIONS_IA TABLE
--------------------------------------------
-SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
-                                </pre>
+                            <div class="bg-slate-950 rounded-3xl p-8 border border-blue-500/20 text-xs text-slate-400 leading-relaxed space-y-3">
+                                <h4 class="text-blue-400 font-black uppercase tracking-widest mb-4">Lire les seuils</h4>
+                                <p><b class="text-slate-200">Température et vibration :</b> l'alerte part quand la valeur monte au-dessus du seuil.</p>
+                                <p><b class="text-slate-200">Pression :</b> elle part quand la valeur descend au-dessous.</p>
+                                <p>Les valeurs par défaut sont des repères généraux pour une pompe. Elles doivent être ajustées selon la documentation du constructeur.</p>
                             </div>
                             <div class="glass rounded-3xl p-8">
-                                <h4 class="font-black text-xs uppercase tracking-widest text-slate-500 mb-4">Core Info</h4>
+                                <h4 class="font-black text-xs uppercase tracking-widest text-slate-500 mb-4">Bon à savoir</h4>
                                 <p class="text-xs text-slate-400 leading-relaxed">Les seuils sont enregistrés dans TimescaleDB et relus par Spark à chaque micro-batch : une modification s'applique en quelques secondes, sans redémarrage.</p>
                             </div>
                         </div>
@@ -300,8 +304,8 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                 <div id="content-pipelines" class="tab-content hidden">
                     <div class="glass rounded-3xl p-10">
                         <div class="mb-10">
-                            <h2 class="text-3xl font-black">PIPELINE ORCHESTRATOR</h2>
-                            <p class="text-slate-500 font-bold uppercase text-[10px] tracking-widest mt-2">Docker Service Management</p>
+                            <h2 class="text-3xl font-black">SERVICES</h2>
+                            <p class="text-slate-500 font-bold uppercase text-[10px] tracking-widest mt-2">Démarrage et arrêt</p>
                         </div>
                         <div id="pipeline-list" class="grid grid-cols-1 md:grid-cols-2 gap-8">
                             <!-- Pipeline cards will be injected here -->
@@ -316,33 +320,29 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
     <!-- Modals -->
     <div id="sensor-modal" class="hidden fixed inset-0 z-[200] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4">
         <div class="w-full max-w-lg glass rounded-[40px] p-12 border-t-4 border-t-blue-500 shadow-2xl">
-            <h2 class="text-3xl font-black mb-8">ASSET DEPLOYMENT</h2>
+            <h2 class="text-3xl font-black mb-8">NOUVEAU CAPTEUR</h2>
             <div class="space-y-6">
                 <div class="grid grid-cols-2 gap-6">
                     <div class="space-y-2">
-                        <label class="text-[10px] font-black text-slate-500 uppercase ml-1">Asset ID</label>
+                        <label class="text-[10px] font-black text-slate-500 uppercase ml-1">Machine</label>
                         <input id="modal-mid" type="text" placeholder="P-101" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-2xl outline-none focus:border-blue-500 mono">
                     </div>
                     <div class="space-y-2">
-                        <label class="text-[10px] font-black text-slate-500 uppercase ml-1">Stream Type</label>
+                        <label class="text-[10px] font-black text-slate-500 uppercase ml-1">Capteur</label>
                         <select id="modal-type" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-2xl outline-none focus:border-blue-500 mono appearance-none">
-                            <option value="temperature">TEMP</option>
-                            <option value="vibration">VIBR</option>
-                            <option value="pression">PRES</option>
+                            <option value="temperature">Température (°C)</option>
+                            <option value="vibration">Vibration (mm/s)</option>
+                            <option value="pression">Pression (bar)</option>
                         </select>
                     </div>
                 </div>
                 <div class="space-y-2">
-                    <label class="text-[10px] font-black text-slate-500 uppercase ml-1">Measurement Unit</label>
-                    <input id="modal-unit" type="text" placeholder="°C / bar / mm/s" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-2xl outline-none focus:border-blue-500 mono">
-                </div>
-                <div class="space-y-2">
-                    <label class="text-[10px] font-black text-slate-500 uppercase ml-1">Mission Specs</label>
+                    <label class="text-[10px] font-black text-slate-500 uppercase ml-1">Description</label>
                     <textarea id="modal-desc" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-2xl outline-none focus:border-blue-500 h-24"></textarea>
                 </div>
                 <div class="flex gap-4 mt-10">
-                    <button onclick="toggleSensorModal(false)" class="flex-1 py-4 font-black text-slate-500 hover:text-white transition-all uppercase tracking-widest text-xs">Abort</button>
-                    <button onclick="submitSensor()" class="flex-1 py-4 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-2xl transition-all shadow-xl shadow-blue-900/40 uppercase tracking-widest text-xs">Confirm Deployment</button>
+                    <button onclick="toggleSensorModal(false)" class="flex-1 py-4 font-black text-slate-500 hover:text-white transition-all uppercase tracking-widest text-xs">Annuler</button>
+                    <button onclick="submitSensor()" class="flex-1 py-4 bg-blue-600 hover:bg-blue-500 text-white font-black rounded-2xl transition-all shadow-xl shadow-blue-900/40 uppercase tracking-widest text-xs">Ajouter</button>
                 </div>
             </div>
         </div>
@@ -351,7 +351,10 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
     <script>
         let currentUser = null;
         let mainChart = null;
-        let lastValues = { temperature: 50, vibration: 1.5 }; // Cache pour stabiliser le Health Index
+const NOMS = { temperature: 'Température', pression: 'Pression', vibration: 'Vibration' };
+        const UNITES = { temperature: '°C', pression: 'bar', vibration: 'mm/s' };
+        // Valeurs usuelles en marche normale, points 100 % de l'indice de santé.
+        const NORMAL = { temperature: 57, pression: 12, vibration: 2 };
 
         lucide.createIcons();
 
@@ -361,47 +364,66 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
         }, 1000);
 
         function initChart() {
-            const ctx = document.getElementById('realtimeChart').getContext('2d');
-            mainChart = new Chart(ctx, {
+            const serie = (label, couleur, axe) => ({
+                label, yAxisID: axe, data: [], borderColor: couleur, borderWidth: 2, tension: 0.2, pointRadius: 0
+            });
+            // Deux échelles : à côté de 50 °C, une vibration de 2 mm/s paraîtrait plate.
+            const axe = (position, titre, max) => ({
+                position, min: 0, suggestedMax: max,
+                title: { display: true, text: titre, color: '#64748b' },
+                grid: { color: 'rgba(255,255,255,0.05)', drawOnChartArea: position === 'left' },
+                ticks: { color: '#64748b', font: { family: 'JetBrains Mono', size: 10 } }
+            });
+            mainChart = new Chart(document.getElementById('realtimeChart'), {
                 type: 'line',
-                data: {
-                    labels: [],
-                    datasets: [
-                        {
-                            label: 'VIBRATION',
-                            borderColor: '#38bdf8',
-                            backgroundColor: 'rgba(56, 189, 248, 0.1)',
-                            data: [],
-                            borderWidth: 3,
-                            tension: 0.4,
-                            fill: true,
-                            pointRadius: 0
-                        },
-                        {
-                            label: 'TEMPERATURE',
-                            borderColor: '#f97316',
-                            backgroundColor: 'rgba(249, 115, 22, 0.1)',
-                            data: [],
-                            borderWidth: 3,
-                            tension: 0.4,
-                            fill: true,
-                            pointRadius: 0
-                        }
-                    ]
-                },
+                data: { datasets: [
+                    serie('vibration', '#38bdf8', 'droite'),
+                    serie('temperature', '#f97316', 'gauche'),
+                    serie('pression', '#14b8a6', 'droite')
+                ] },
                 options: {
+                    animation: false,
                     responsive: true,
                     maintainAspectRatio: false,
+                    interaction: { mode: 'nearest', axis: 'x', intersect: false },
                     scales: {
-                        x: { display: false },
-                        y: { 
-                            grid: { color: 'rgba(255,255,255,0.05)' },
-                            ticks: { color: '#64748b', font: { family: 'JetBrains Mono', size: 10 } }
-                        }
+                        x: {
+                            type: 'linear',
+                            grid: { display: false },
+                            ticks: { color: '#64748b', maxTicksLimit: 6, callback: v => new Date(v).toLocaleTimeString('fr-FR') }
+                        },
+                        gauche: axe('left', '°C', 100),
+                        droite: axe('right', 'bar et mm/s', 16)
                     },
-                    plugins: { legend: { display: false } }
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { callbacks: {
+                            title: t => new Date(t[0].parsed.x).toLocaleTimeString('fr-FR'),
+                            label: c => `${NOMS[c.dataset.label]} : ${c.parsed.y} ${UNITES[c.dataset.label]}`
+                        } }
+                    }
                 }
             });
+        }
+
+        async function dessiner(machine) {
+            const points = machine ? await api(`/api/history?machine_id=${encodeURIComponent(machine)}`) : [];
+            for (const d of mainChart.data.datasets) {
+                d.data = points.filter(p => p.type_capteur === d.label).map(p => ({ x: utc(p.timestamp).getTime(), y: p.valeur }));
+            }
+            document.getElementById('chart-machine').innerText = machine ? `· ${machine}` : '';
+            mainChart.update();
+        }
+
+        // 100 en marche normale, 50 au seuil de prévention, 0 au seuil critique.
+        function sante(m) {
+            const r = regles.find(r => r.type_capteur === m.type_capteur);
+            if (!r) return 100;
+            const sens = m.type_capteur === 'pression' ? -1 : 1;
+            const [v, n, p, c] = [m.valeur, NORMAL[m.type_capteur], r.seuil_prevention, r.seuil_critique].map(x => x * sens);
+            if (v >= c) return 0;
+            if (v >= p) return c > p ? 50 * (c - v) / (c - p) : 0;
+            return p > n ? Math.min(100, 50 + 50 * (p - v) / (p - n)) : 100;
         }
 
         // Toute donnée affichée via innerHTML passe par esc() : les machines viennent de la base.
@@ -423,6 +445,7 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
 
         function entrer(user) {
             currentUser = user;
+            document.getElementById('bandeau-simulation').classList.toggle('hidden', !user.simulation);
             document.body.classList.toggle('is-admin', user.role === 'admin');
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('main-app').classList.remove('hidden');
@@ -430,8 +453,7 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             document.getElementById('user-role').innerText = user.role;
             document.getElementById('user-initial').innerText = user.username[0].toUpperCase();
             initChart();
-            loadAllData();
-            loadRules();
+            loadRules().then(loadAllData);
             setInterval(loadAllData, 5000);
             lucide.createIcons();
         }
@@ -441,10 +463,11 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             const erreur = document.getElementById('login-error');
             erreur.classList.add('hidden');
             try {
-                entrer(await api('/api/login', json('POST', {
+                await api('/api/login', json('POST', {
                     username: document.getElementById('username').value,
                     password: document.getElementById('password').value
-                })));
+                }));
+                entrer(await api('/api/me'));
             } catch (err) {
                 erreur.innerText = err.message;
                 erreur.classList.remove('hidden');
@@ -464,7 +487,7 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active-nav'));
             document.getElementById(`content-${tabName}`).classList.remove('hidden');
             document.getElementById(`tab-${tabName}`).classList.add('active-nav');
-            document.getElementById('header-title').innerText = tabName.replace('-', ' ');
+            document.getElementById('header-title').innerText = { surveillance: 'Surveillance', capteurs: 'Machines', regles: "Seuils d'alerte", pipelines: 'Services' }[tabName];
             if (tabName === 'pipelines') loadPipelines();
             if (tabName === 'regles') loadRules();
             lucide.createIcons();
@@ -493,7 +516,7 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                         
                         <div class="space-y-4 mb-8">
                             <div class="flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                                <span>Exit Code</span>
+                                <span>Code de sortie</span>
                                 <span class="text-blue-400">${p.status === 'running' ? '-' : esc(p.exit_code ?? '?')}</span>
                             </div>
                             <div class="h-1.5 w-full bg-slate-900 rounded-full overflow-hidden">
@@ -505,12 +528,12 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                             <button data-pipeline="${esc(p.name)}" data-action="start" 
                                 class="flex-1 py-3 bg-green-500/10 hover:bg-green-500/20 text-green-500 text-[10px] font-black rounded-xl border border-green-500/20 transition-all uppercase tracking-widest"
                                 ${p.status === 'running' ? 'disabled' : ''}>
-                                Start
+                                Démarrer
                             </button>
                             <button data-pipeline="${esc(p.name)}" data-action="stop" 
                                 class="flex-1 py-3 bg-red-500/10 hover:bg-red-500/20 text-red-500 text-[10px] font-black rounded-xl border border-red-500/20 transition-all uppercase tracking-widest"
                                 ${p.status !== 'running' ? 'disabled' : ''}>
-                                Stop
+                                Arrêter
                             </button>
                         </div>
                     </div>
@@ -537,11 +560,10 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
         async function submitSensor() {
             const mid = document.getElementById('modal-mid').value;
             const type = document.getElementById('modal-type').value;
-            const unit = document.getElementById('modal-unit').value;
             const desc = document.getElementById('modal-desc').value;
-            if(!mid || !unit) return;
+            if (!mid) return;
             try {
-                await api('/api/sensors', json('POST', { machine_id: mid, type_capteur: type, unite: unit, description: desc }));
+                await api('/api/sensors', json('POST', { machine_id: mid, type_capteur: type, description: desc }));
                 toggleSensorModal(false);
                 loadAllData();
             } catch (err) { alert(err.message); }
@@ -580,62 +602,46 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
 
                 const age = filteredMeasures.length ? Math.max(0, Math.round((Date.now() - utc(filteredMeasures[0].timestamp)) / 1000)) : null;
                 const ageElem = document.getElementById('data-age');
-                ageElem.innerText = age === null ? 'NO DATA' : `${age}s ago`;
+                ageElem.innerText = age === null ? 'aucune' : `il y a ${age} s`;
                 ageElem.className = `mono text-xs font-bold ${age !== null && age < 30 ? 'text-green-400' : 'text-red-500'}`;
 
-                // Update KPI & Progress Bars
-                if(filteredMeasures.length > 0) {
-                    const newestTemp = filteredMeasures.find(m => m.type_capteur === 'temperature');
-                    const newestVib = filteredMeasures.find(m => m.type_capteur === 'vibration');
+                // Les cartes décrivent toujours UNE machine : celle choisie, sinon la plus dégradée.
+                const parMachine = {};
+                stats.latest.forEach(m => (parMachine[m.machine_id] ??= []).push(m));
+                const indices = Object.entries(parMachine).map(([id, ms]) => [id, Math.min(...ms.map(sante))]);
+                const affichee = selectedMachine !== 'ALL' ? selectedMachine
+                    : indices.sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))[0]?.[0];
+                const etat = parMachine[affichee] ?? [];
+                document.querySelectorAll('.carte-machine').forEach(x => x.innerText = affichee ? `· ${affichee}` : '');
 
-                    if (newestTemp) lastValues.temperature = newestTemp.valeur;
-                    if (newestVib) lastValues.vibration = newestVib.valeur;
-
-                    const latestTemp = lastValues.temperature;
-                    const latestVib = lastValues.vibration;
-                    
-                    document.getElementById('stat-temp').innerText = latestTemp.toFixed(1);
-                    document.getElementById('temp-progress').style.width = Math.min((latestTemp/150)*100, 100) + '%';
-                    
-                    document.getElementById('stat-vib').innerText = latestVib.toFixed(2);
-                    document.getElementById('vib-progress').style.width = Math.min((latestVib/10)*100, 100) + '%';
-
-                    let tempHealth = 100 - (Math.max(0, latestTemp - 60) / (130 - 60) * 100);
-                    let vibHealth = 100 - (Math.max(0, latestVib - 2) / (5 - 2) * 100);
-                    let globalHealth = Math.round(Math.min(tempHealth, vibHealth));
-                    globalHealth = Math.max(0, Math.min(100, globalHealth));
-
-                    const healthElem = document.getElementById('stat-health');
-                    healthElem.innerText = globalHealth + "%";
-                    
-                    if(globalHealth > 80) healthElem.className = "text-3xl font-black text-green-400 leading-none mono";
-                    else if(globalHealth > 40) healthElem.className = "text-3xl font-black text-orange-400 leading-none mono";
-                    else healthElem.className = "text-3xl font-black text-red-500 leading-none mono";
-
-                    const time = new Date().toLocaleTimeString();
-                    if (mainChart.data.labels.length > 15) {
-                        mainChart.data.labels.shift();
-                        mainChart.data.datasets[0].data.shift();
-                        mainChart.data.datasets[1].data.shift();
-                    }
-                    mainChart.data.labels.push(time);
-                    mainChart.data.datasets[0].data.push(latestVib);
-                    mainChart.data.datasets[1].data.push(latestTemp);
-                    mainChart.update('none');
+                const barre = (id, pct) => document.getElementById(id).style.width = Math.max(0, Math.min(100, pct)) + '%';
+                for (const [type, id, max] of [['temperature', 'temp', 120], ['pression', 'pres', 20], ['vibration', 'vib', 8]]) {
+                    const v = etat.find(m => m.type_capteur === type)?.valeur;
+                    document.getElementById(`stat-${id}`).innerText = v === undefined ? '--' : v.toFixed(type === 'vibration' ? 2 : 1);
+                    barre(`${id}-progress`, 100 * (v ?? 0) / max);
                 }
+                const indice = etat.length ? Math.round(Math.min(...etat.map(sante))) : null;
+                const [texte, fond] = indice === null ? ['text-slate-500', '']
+                    : indice > 70 ? ['text-green-400', 'bg-green-500'] : indice > 30 ? ['text-orange-400', 'bg-orange-500'] : ['text-red-500', 'bg-red-500'];
+                const elemSante = document.getElementById('stat-health');
+                elemSante.innerText = indice === null ? '--' : indice + ' %';
+                elemSante.className = `text-3xl font-black leading-none mono ${texte}`;
+                document.getElementById('health-progress').className = `h-full transition-all duration-1000 ${fond}`;
+                barre('health-progress', indice ?? 0);
+                await dessiner(affichee);
 
-                document.getElementById('stat-alerts').innerText = filteredAlerts.filter(a => Date.now() - utc(a.timestamp) < 300000).length;
+                document.getElementById('stat-alerts').innerText = stats.critiques_5min;
 
                 // Table Measures
                 document.getElementById('table-measures').innerHTML = filteredMeasures.map(m => `
                     <tr class="border-b border-white/5 hover:bg-white/5 transition-colors">
                         <td class="p-6 font-bold text-white">${esc(m.machine_id)}</td>
                         <td class="p-6 uppercase text-slate-500 font-black tracking-tighter">${esc(m.type_capteur)}</td>
-                        <td class="p-6 font-bold text-blue-400">${m.valeur.toFixed(2)}</td>
+                        <td class="p-6 font-bold text-blue-400">${m.valeur.toFixed(2)} ${UNITES[m.type_capteur]}</td>
                         <td class="p-6">
                             <div class="flex items-center gap-2">
                                 <span class="w-1.5 h-1.5 rounded-full ${horsSeuil(m) ? 'bg-red-500 glow-red' : 'bg-green-500'}"></span>
-                                <span class="uppercase font-black text-[9px] ${horsSeuil(m) ? 'text-red-500' : 'text-green-500'}">${horsSeuil(m) ? 'Warning' : 'Nominal'}</span>
+                                <span class="uppercase font-black text-[9px] ${horsSeuil(m) ? 'text-red-500' : 'text-green-500'}">${horsSeuil(m) ? 'Hors seuil' : 'Normal'}</span>
                             </div>
                         </td>
                         <td class="p-6 text-slate-600 font-bold">${utc(m.timestamp).toLocaleTimeString()}</td>
@@ -661,7 +667,7 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                         </div>
                         <h5 class="text-xl font-black mb-1">${esc(s.machine_id)}</h5>
                         <p class="text-[10px] font-black text-blue-400 uppercase mb-4 tracking-widest">${esc(s.type_capteur)}</p>
-                        <p class="text-xs text-slate-500 mb-6 leading-relaxed">${esc(s.description || 'No meta description provided.')}</p>
+                        <p class="text-xs text-slate-500 mb-6 leading-relaxed">${esc(s.description || 'Aucune description.')}</p>
                         <div class="flex justify-between items-center">
                             <span class="px-3 py-1 bg-slate-900 rounded-lg text-[10px] font-bold text-slate-400 border border-slate-800">${esc(s.unite)}</span>
                             <div class="flex gap-2">
@@ -691,12 +697,12 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                             <div class="p-2 bg-blue-500/10 rounded-lg text-blue-400 border border-blue-500/20">
                                 <i data-lucide="zap" class="w-4 h-4"></i>
                             </div>
-                            <h4 class="font-black uppercase tracking-widest text-sm text-slate-300">${esc(r.type_capteur)} Protocol</h4>
+                            <h4 class="font-black uppercase tracking-widest text-sm text-slate-300">${NOMS[r.type_capteur]} (${UNITES[r.type_capteur]})</h4>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
                             <div class="space-y-3">
                                 <div class="flex justify-between">
-                                    <label class="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Safety Threshold</label>
+                                    <label class="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Seuil critique</label>
                                     <span class="mono text-red-400 font-black">${r.seuil_critique}</span>
                                 </div>
                                 <input type="range" min="0" max="${{temperature: 200, pression: 50}[r.type_capteur] ?? 10}" step="0.1" value="${r.seuil_critique}" 
@@ -705,7 +711,7 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                             </div>
                             <div class="space-y-3">
                                 <div class="flex justify-between">
-                                    <label class="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Warning Band</label>
+                                    <label class="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Seuil de prévention</label>
                                     <span class="mono text-blue-400 font-black">${r.seuil_prevention}</span>
                                 </div>
                                 <input type="range" min="0" max="${{temperature: 200, pression: 50}[r.type_capteur] ?? 10}" step="0.1" value="${r.seuil_prevention}" 
