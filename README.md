@@ -66,6 +66,19 @@ tout garder). Les alertes, prédictions et KPI sont conservés.
 Spark reprend depuis ses checkpoints après un arrêt. La garantie est « au moins une fois » :
 un lot interrompu pendant son écriture peut être enregistré deux fois.
 
+## Interface
+
+L'usine est représentée en 3D (WebGL) et suit les mesures : la vibration des pompes et la rougeur
+du moteur viennent des capteurs, les anneaux au sol donnent l'état. L'amplitude des vibrations est
+exagérée pour être visible, et le décor est illustratif : ce n'est pas le plan d'un site réel. Sans
+WebGL, une photo remplace la 3D et toutes les fonctions restent disponibles.
+
+Pas de couleur d'alarme tant que tout va bien : la couleur est réservée aux alarmes, toujours
+doublée d'une forme et d'un texte. Les dépassements successifs sont regroupés en une alarme avec
+un début, une durée et une valeur extrême. Les coupures de mesures apparaissent comme telles.
+
+Polices et bibliothèques sont servies localement : l'interface fonctionne sans accès à Internet.
+
 ## Seuils par défaut
 
 | | Prévention | Critique |
@@ -75,8 +88,8 @@ un lot interrompu pendant son écriture peut être enregistré deux fois.
 | Pression de refoulement | < 11 bar | < 8 bar |
 
 Ce sont des repères généraux, à remplacer par ceux du constructeur. Ils s'appliquent à toutes
-les machines. L'indice de santé de l'interface est un indicateur calculé à partir de ces
-seuils, pas une grandeur physique.
+les machines. Ils se règlent dans
+l'interface, page Seuils.
 
 ## Modèle
 
