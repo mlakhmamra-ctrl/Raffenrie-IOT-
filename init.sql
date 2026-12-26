@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS metadata_sensors (
     type_capteur VARCHAR(50) NOT NULL,
     unite VARCHAR(20),
     description TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (machine_id, type_capteur)
 );
 
 -- Table des règles d'alerte
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS mesures_filtrees (
 -- Table des KPI (Time-series)
 CREATE TABLE IF NOT EXISTS kpi_indicateurs (
     timestamp TIMESTAMP NOT NULL,
+    machine_id VARCHAR(50),
     type_kpi VARCHAR(50) NOT NULL,
     valeur FLOAT NOT NULL,
     unite VARCHAR(20)
@@ -79,6 +81,10 @@ SELECT create_hypertable('kpi_indicateurs', 'timestamp', if_not_exists => TRUE);
 SELECT create_hypertable('predictions_ia', 'timestamp', if_not_exists => TRUE);
 SELECT create_hypertable('predictions_ml', 'timestamp', if_not_exists => TRUE);
 SELECT create_hypertable('error_logs', 'timestamp', if_not_exists => TRUE);
+
+CREATE INDEX IF NOT EXISTS idx_mesures_machine ON mesures_filtrees (machine_id, timestamp DESC);
+
+-- Le compte administrateur est créé par l'API au démarrage, avec un mot de passe haché.
 
 -- Insertion des données par défaut
 INSERT INTO alert_rules (type_capteur, seuil_critique, seuil_prevention, message_alerte) VALUES

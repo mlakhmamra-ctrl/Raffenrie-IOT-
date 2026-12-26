@@ -4,9 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RAFFINERIE IOT | CORE CONTROL</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.tailwindcss.com/3.4.16"></script>
+    <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Plus+Jakarta+Sans:wght@300;400;600;800&display=swap" rel="stylesheet">
     <style>
         :root {
@@ -22,6 +22,7 @@
         .active-nav { background: linear-gradient(90deg, rgba(56, 189, 248, 0.1) 0%, transparent 100%); border-left: 4px solid var(--accent-blue); color: var(--accent-blue) !important; }
         .glow-blue { box-shadow: 0 0 20px rgba(56, 189, 248, 0.2); }
         .glow-red { box-shadow: 0 0 20px rgba(239, 68, 68, 0.2); }
+        body:not(.is-admin) .admin-only { display: none !important; }
         ::-webkit-scrollbar { width: 6px; }
         ::-webkit-scrollbar-track { background: var(--bg-deep); }
         ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 10px; }
@@ -43,7 +44,7 @@
                 <p class="text-slate-500 uppercase text-[10px] tracking-[0.3em] mt-2 font-bold font-mono">Industrial IoT Gateway v2.0</p>
             </div>
             
-            <div class="space-y-6">
+            <form id="login-form" class="space-y-6">
                 <div class="space-y-2">
                     <label class="text-[10px] font-bold text-slate-500 uppercase ml-1">Terminal Auth ID</label>
                     <input id="username" type="text" autocomplete="username" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-xl focus:border-blue-500 outline-none transition-all mono text-blue-400">
@@ -52,10 +53,10 @@
                     <label class="text-[10px] font-bold text-slate-500 uppercase ml-1">Access Protocol Key</label>
                     <input id="password" type="password" autocomplete="current-password" class="w-full bg-slate-900 border border-slate-800 p-4 rounded-xl focus:border-blue-500 outline-none transition-all mono text-blue-400">
                 </div>
-                <button onclick="login()" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-5 rounded-xl transition-all shadow-xl shadow-blue-900/20 flex items-center justify-center gap-3">
+                <button type="submit" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-5 rounded-xl transition-all shadow-xl shadow-blue-900/20 flex items-center justify-center gap-3">
                     INITIALIZE SYSTEM <i data-lucide="power" class="w-5 h-5"></i>
                 </button>
-            </div>
+            </form>
             <p id="login-error" class="text-red-500 text-xs mt-6 text-center hidden font-bold mono">ERROR: ACCESS DENIED - INVALID KEY</p>
         </div>
     </div>
@@ -99,7 +100,7 @@
                     <div class="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center font-bold text-blue-400 border border-blue-500/20" id="user-initial">A</div>
                     <div class="flex-1 overflow-hidden">
                         <p class="text-xs font-black truncate" id="user-display-side"></p>
-                        <p class="text-[10px] text-slate-500 font-bold uppercase">Root Operator</p>
+                        <p class="text-[10px] text-slate-500 font-bold uppercase"><span id="user-role"></span></p>
                     </div>
                 </div>
                 <button onclick="logout()" class="w-full py-3 bg-red-500/10 text-red-500 text-[10px] font-black rounded-lg hover:bg-red-500/20 transition-all border border-red-500/20 uppercase tracking-widest">
@@ -127,19 +128,19 @@
                     <div class="h-8 w-px bg-slate-800"></div>
                     <div class="flex gap-6">
                         <div class="flex flex-col">
-                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Network Latency</span>
-                            <span class="mono text-blue-400 text-xs">12ms</span>
+                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">API Latency</span>
+                            <span class="mono text-blue-400 text-xs" id="api-latency">--</span>
                         </div>
                         <div class="flex flex-col">
-                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Spark Workers</span>
-                            <span class="mono text-green-400 text-xs font-bold">ACTIVE (2)</span>
+                            <span class="text-[9px] font-bold text-slate-500 uppercase tracking-widest">Last Measure</span>
+                            <span id="data-age" class="mono text-slate-500 text-xs font-bold">--</span>
                         </div>
                     </div>
                 </div>
                 <div class="flex items-center gap-4">
                     <div class="text-right mr-4">
                         <p id="live-clock" class="mono text-xl font-bold text-white leading-tight">00:00:00</p>
-                        <p class="text-[9px] text-slate-500 font-bold uppercase tracking-widest">Control UTC Time</p>
+                        <p class="text-[9px] text-slate-500 font-bold uppercase tracking-widest">Local Time</p>
                     </div>
                     <i data-lucide="bell" class="w-5 h-5 text-slate-500"></i>
                 </div>
@@ -173,7 +174,7 @@
                     <div class="glass p-6 rounded-3xl border-l-4 border-l-purple-500 hover:scale-[1.02] transition-transform">
                         <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Health Index</p>
                         <div class="flex items-end gap-2">
-                            <h4 id="stat-health" class="text-3xl font-black text-green-400 leading-none mono">98%</h4>
+                            <h4 id="stat-health" class="text-3xl font-black text-green-400 leading-none mono">--</h4>
                         </div>
                         <div class="mt-4 flex gap-1">
                             <div class="h-1.5 flex-1 bg-green-500 rounded-full"></div>
@@ -185,7 +186,7 @@
                         <p class="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Alert Queue</p>
                         <div class="flex items-end gap-2">
                             <h4 id="stat-alerts" class="text-3xl font-black text-red-500 leading-none mono">0</h4>
-                            <span class="text-xs font-bold text-red-500/50 uppercase mb-1">Critical</span>
+                            <span class="text-xs font-bold text-red-500/50 uppercase mb-1">Last 5 min</span>
                         </div>
                     </div>
                 </div>
@@ -254,7 +255,7 @@
                                 <h2 class="text-3xl font-black">ASSET REGISTRY</h2>
                                 <p class="text-slate-500 font-bold uppercase text-[10px] tracking-widest mt-2">Hardware Nodes Inventory</p>
                             </div>
-                            <button onclick="toggleSensorModal(true)" class="bg-blue-600 hover:bg-blue-500 text-white px-8 py-4 rounded-2xl font-black transition-all flex items-center gap-3 shadow-lg shadow-blue-900/40">
+                            <button onclick="toggleSensorModal(true)" class="admin-only bg-blue-600 hover:bg-blue-500 text-white px-8 py-4 rounded-2xl font-black transition-all flex items-center gap-3 shadow-lg shadow-blue-900/40">
                                 <i data-lucide="plus-circle"></i> DEPLOY NEW ASSET
                             </button>
                         </div>
@@ -289,7 +290,7 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                             </div>
                             <div class="glass rounded-3xl p-8">
                                 <h4 class="font-black text-xs uppercase tracking-widest text-slate-500 mb-4">Core Info</h4>
-                                <p class="text-xs text-slate-400 leading-relaxed">Cette interface communique directement avec le cluster Apache Spark via PostgreSQL. Chaque ajustement des seuils est traité de manière asynchrone par le moteur de streaming.</p>
+                                <p class="text-xs text-slate-400 leading-relaxed">Les seuils sont enregistrés dans TimescaleDB et relus par Spark à chaque micro-batch : une modification s'applique en quelques secondes, sans redémarrage.</p>
                             </div>
                         </div>
                     </div>
@@ -403,36 +404,60 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             });
         }
 
-        async function login() {
-            const user = document.getElementById('username').value;
-            const pass = document.getElementById('password').value;
-            try {
-                const res = await fetch('/api/login', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({username: user, password: pass})
-                });
-                if (res.ok) {
-                    const data = await res.json();
-                    currentUser = data.user;
-                    document.getElementById('login-screen').classList.add('opacity-0');
-                    setTimeout(() => {
-                        document.getElementById('login-screen').classList.add('hidden');
-                        document.getElementById('main-app').classList.remove('hidden');
-                        document.getElementById('user-display-side').innerText = currentUser.username;
-                        document.getElementById('user-initial').innerText = currentUser.username[0].toUpperCase();
-                        initChart();
-                        loadAllData();
-                        setInterval(loadAllData, 5000);
-                        lucide.createIcons();
-                    }, 500);
-                } else {
-                    document.getElementById('login-error').classList.remove('hidden');
-                }
-            } catch (e) { alert("Core connection failed."); }
+        // Toute donnée affichée via innerHTML passe par esc() : les machines viennent de la base.
+        const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+        // La base stocke des dates UTC sans fuseau.
+        const utc = t => new Date(/Z|[+-]\d\d:\d\d$/.test(t) ? t : t + 'Z');
+
+        async function api(url, options = {}) {
+            const res = await fetch(url, options);
+            if (res.status === 401 && currentUser) location.reload();
+            if (!res.ok) {
+                const corps = await res.json().catch(() => ({}));
+                const detail = typeof corps.detail === 'string' ? corps.detail : 'Données invalides';
+                throw Object.assign(new Error(detail), { status: res.status });
+            }
+            return res.json();
+        }
+        const json = (method, body) => ({ method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+
+        function entrer(user) {
+            currentUser = user;
+            document.body.classList.toggle('is-admin', user.role === 'admin');
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('main-app').classList.remove('hidden');
+            document.getElementById('user-display-side').innerText = user.username;
+            document.getElementById('user-role').innerText = user.role;
+            document.getElementById('user-initial').innerText = user.username[0].toUpperCase();
+            initChart();
+            loadAllData();
+            loadRules();
+            setInterval(loadAllData, 5000);
+            lucide.createIcons();
         }
 
-        function logout() { location.reload(); }
+        document.getElementById('login-form').addEventListener('submit', async e => {
+            e.preventDefault();
+            const erreur = document.getElementById('login-error');
+            erreur.classList.add('hidden');
+            try {
+                entrer(await api('/api/login', json('POST', {
+                    username: document.getElementById('username').value,
+                    password: document.getElementById('password').value
+                })));
+            } catch (err) {
+                erreur.innerText = err.message;
+                erreur.classList.remove('hidden');
+            }
+        });
+
+        // Reprise de session après un rechargement de page.
+        fetch('/api/me').then(res => res.ok ? res.json().then(entrer) : null);
+
+        async function logout() {
+            await fetch('/api/logout', { method: 'POST' });
+            location.reload();
+        }
 
         function showTab(tabName) {
             document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
@@ -441,22 +466,23 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             document.getElementById(`tab-${tabName}`).classList.add('active-nav');
             document.getElementById('header-title').innerText = tabName.replace('-', ' ');
             if (tabName === 'pipelines') loadPipelines();
+            if (tabName === 'regles') loadRules();
             lucide.createIcons();
         }
 
         async function loadPipelines() {
             try {
-                const pipelines = await (await fetch('/api/pipelines')).json();
+                const pipelines = await api('/api/pipelines');
                 const container = document.getElementById('pipeline-list');
                 container.innerHTML = pipelines.map(p => `
                     <div class="glass p-8 rounded-[32px] border border-white/5 relative overflow-hidden group">
                         <div class="flex justify-between items-start mb-6">
                             <div>
-                                <h3 class="text-xl font-black uppercase tracking-tighter">${p.name.replace('-', ' ')}</h3>
+                                <h3 class="text-xl font-black uppercase tracking-tighter">${esc(p.name.replace('-', ' '))}</h3>
                                 <div class="flex items-center gap-2 mt-1">
                                     <span class="w-2 h-2 rounded-full ${p.status === 'running' ? 'bg-green-500 status-blink' : 'bg-red-500'}"></span>
                                     <span class="text-[10px] font-black uppercase tracking-widest ${p.status === 'running' ? 'text-green-500' : 'text-red-500'}">
-                                        ${p.status.toUpperCase()}
+                                        ${esc(p.status.toUpperCase())}
                                     </span>
                                 </div>
                             </div>
@@ -467,23 +493,23 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                         
                         <div class="space-y-4 mb-8">
                             <div class="flex justify-between text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                                <span>Health Check</span>
-                                <span class="text-blue-400">Nominal</span>
+                                <span>Exit Code</span>
+                                <span class="text-blue-400">${p.status === 'running' ? '-' : esc(p.exit_code ?? '?')}</span>
                             </div>
                             <div class="h-1.5 w-full bg-slate-900 rounded-full overflow-hidden">
                                 <div class="h-full bg-blue-500" style="width: ${p.status === 'running' ? '100%' : '0%'}"></div>
                             </div>
                         </div>
 
-                        <div class="flex gap-3">
-                            <button onclick="controlPipeline('${p.name}', 'start')" 
+                        <div class="flex gap-3 admin-only">
+                            <button data-pipeline="${esc(p.name)}" data-action="start" 
                                 class="flex-1 py-3 bg-green-500/10 hover:bg-green-500/20 text-green-500 text-[10px] font-black rounded-xl border border-green-500/20 transition-all uppercase tracking-widest"
-                                ${p.status === 'running' ? 'disabled opacity-50' : ''}>
+                                ${p.status === 'running' ? 'disabled' : ''}>
                                 Start
                             </button>
-                            <button onclick="controlPipeline('${p.name}', 'stop')" 
+                            <button data-pipeline="${esc(p.name)}" data-action="stop" 
                                 class="flex-1 py-3 bg-red-500/10 hover:bg-red-500/20 text-red-500 text-[10px] font-black rounded-xl border border-red-500/20 transition-all uppercase tracking-widest"
-                                ${p.status !== 'running' ? 'disabled opacity-50' : ''}>
+                                ${p.status !== 'running' ? 'disabled' : ''}>
                                 Stop
                             </button>
                         </div>
@@ -493,16 +519,15 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             } catch (e) { console.error("Failed to load pipelines", e); }
         }
 
-        async function controlPipeline(name, action) {
+        document.getElementById('pipeline-list').addEventListener('click', async e => {
+            const b = e.target.closest('[data-pipeline]');
+            if (!b) return;
+            b.disabled = true;
             try {
-                const res = await fetch(`/api/pipelines/${name}/${action}`, { method: 'POST' });
-                if (res.ok) {
-                    setTimeout(loadPipelines, 1000);
-                } else {
-                    alert(`Action ${action} failed for ${name}`);
-                }
-            } catch (e) { alert("Network error during pipeline control."); }
-        }
+                await api(`/api/pipelines/${b.dataset.pipeline}/${b.dataset.action}`, { method: 'POST' });
+            } catch (err) { alert(err.message); }
+            loadPipelines();
+        });
 
         function toggleSensorModal(show) {
             document.getElementById('sensor-modal').classList.toggle('hidden', !show);
@@ -515,51 +540,49 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             const unit = document.getElementById('modal-unit').value;
             const desc = document.getElementById('modal-desc').value;
             if(!mid || !unit) return;
-            await fetch('/api/sensors', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({machine_id: mid, type_capteur: type, unite: unit, description: desc})
-            });
-            toggleSensorModal(false);
-            loadAllData();
+            try {
+                await api('/api/sensors', json('POST', { machine_id: mid, type_capteur: type, unite: unit, description: desc }));
+                toggleSensorModal(false);
+                loadAllData();
+            } catch (err) { alert(err.message); }
         }
 
-        async function deleteSensor(mid) {
-            if(!confirm(`TERMINATE PIPELINE: Are you sure you want to delete ${mid} and all its historical data?`)) return;
+        document.getElementById('table-sensors').addEventListener('click', async e => {
+            const b = e.target.closest('[data-delete]');
+            if (!b || !confirm(`Supprimer ${b.dataset.delete} et tout son historique ?`)) return;
             try {
-                const res = await fetch(`/api/sensors/${mid}`, { method: 'DELETE' });
-                if(res.ok) loadAllData();
-                else alert("Deletion protocol failed.");
-            } catch(e) { alert("Network error during termination."); }
-        }
+                await api(`/api/sensors/${encodeURIComponent(b.dataset.delete)}`, { method: 'DELETE' });
+                loadAllData();
+            } catch (err) { alert(err.message); }
+        });
 
         async function loadAllData() {
             const selectedMachine = document.getElementById('machine-selector').value;
             try {
-                const stats = await (await fetch('/api/stats')).json();
-                const sensors = await (await fetch('/api/sensors')).json();
+                const debut = performance.now();
+                const filtre = selectedMachine === 'ALL' ? '' : `?machine_id=${encodeURIComponent(selectedMachine)}`;
+                const [stats, sensors] = await Promise.all([api('/api/stats' + filtre), api('/api/sensors')]);
+                document.getElementById('api-latency').innerText = Math.round(performance.now() - debut) + 'ms';
 
-                // Populate selector if empty (except for "ALL")
                 const selector = document.getElementById('machine-selector');
-                if (selector.options.length <= 1) {
-                    const uniqueMachines = [...new Set(sensors.map(s => s.machine_id))];
-                    uniqueMachines.forEach(mid => {
-                        const opt = document.createElement('option');
-                        opt.value = mid;
-                        opt.textContent = mid;
-                        selector.appendChild(opt);
-                    });
+                const machines = [...new Set(sensors.map(s => s.machine_id))];
+                if (machines.join() !== [...selector.options].slice(1).map(o => o.value).join()) {
+                    selector.length = 1;
+                    machines.forEach(m => selector.add(new Option(m, m)));
+                    selector.value = machines.includes(selectedMachine) ? selectedMachine : 'ALL';
                 }
 
-                // Filter stats based on selection
-                let filteredMeasures = stats.measures;
-                let filteredAlerts = stats.alerts;
+                const filteredMeasures = stats.measures;
+                const filteredAlerts = [
+                    ...stats.alerts.map(a => ({ ...a, texte: `${a.prediction_panne} (${a.valeur.toFixed(2)})` })),
+                    ...stats.ml_alerts.map(a => ({ ...a, texte: a.message }))
+                ].sort((a, b) => utc(b.timestamp) - utc(a.timestamp));
 
-                if (selectedMachine !== 'ALL') {
-                    filteredMeasures = stats.measures.filter(m => m.machine_id === selectedMachine);
-                    filteredAlerts = stats.alerts.filter(a => a.machine_id === selectedMachine);
-                }
-                
+                const age = filteredMeasures.length ? Math.max(0, Math.round((Date.now() - utc(filteredMeasures[0].timestamp)) / 1000)) : null;
+                const ageElem = document.getElementById('data-age');
+                ageElem.innerText = age === null ? 'NO DATA' : `${age}s ago`;
+                ageElem.className = `mono text-xs font-bold ${age !== null && age < 30 ? 'text-green-400' : 'text-red-500'}`;
+
                 // Update KPI & Progress Bars
                 if(filteredMeasures.length > 0) {
                     const newestTemp = filteredMeasures.find(m => m.type_capteur === 'temperature');
@@ -601,32 +624,32 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                     mainChart.update('none');
                 }
 
-                document.getElementById('stat-alerts').innerText = filteredAlerts.length;
+                document.getElementById('stat-alerts').innerText = filteredAlerts.filter(a => Date.now() - utc(a.timestamp) < 300000).length;
 
                 // Table Measures
                 document.getElementById('table-measures').innerHTML = filteredMeasures.map(m => `
                     <tr class="border-b border-white/5 hover:bg-white/5 transition-colors">
-                        <td class="p-6 font-bold text-white">${m.machine_id}</td>
-                        <td class="p-6 uppercase text-slate-500 font-black tracking-tighter">${m.type_capteur}</td>
+                        <td class="p-6 font-bold text-white">${esc(m.machine_id)}</td>
+                        <td class="p-6 uppercase text-slate-500 font-black tracking-tighter">${esc(m.type_capteur)}</td>
                         <td class="p-6 font-bold text-blue-400">${m.valeur.toFixed(2)}</td>
                         <td class="p-6">
                             <div class="flex items-center gap-2">
-                                <span class="w-1.5 h-1.5 rounded-full ${m.valeur > 100 ? 'bg-red-500 glow-red' : 'bg-green-500'}"></span>
-                                <span class="uppercase font-black text-[9px] ${m.valeur > 100 ? 'text-red-500' : 'text-green-500'}">${m.valeur > 100 ? 'Warning' : 'Nominal'}</span>
+                                <span class="w-1.5 h-1.5 rounded-full ${horsSeuil(m) ? 'bg-red-500 glow-red' : 'bg-green-500'}"></span>
+                                <span class="uppercase font-black text-[9px] ${horsSeuil(m) ? 'text-red-500' : 'text-green-500'}">${horsSeuil(m) ? 'Warning' : 'Nominal'}</span>
                             </div>
                         </td>
-                        <td class="p-6 text-slate-600 font-bold">${new Date(m.timestamp).toLocaleTimeString()}</td>
+                        <td class="p-6 text-slate-600 font-bold">${utc(m.timestamp).toLocaleTimeString()}</td>
                     </tr>
                 `).join('');
 
                 // Table Alerts
                 document.getElementById('list-alerts').innerHTML = filteredAlerts.map(a => `
-                    <div class="p-4 rounded-2xl glass border-l-4 ${a.prediction_panne.includes('ALERTE') ? 'border-l-red-500' : 'border-l-orange-500'}">
+                    <div class="p-4 rounded-2xl glass border-l-4 ${a.texte.startsWith('ALERTE') ? 'border-l-red-500' : 'border-l-orange-500'}">
                         <div class="flex justify-between mb-1">
-                            <span class="text-[9px] font-black uppercase text-slate-500">${a.machine_id}</span>
-                            <span class="text-[9px] mono text-slate-600">${new Date(a.timestamp).toLocaleTimeString()}</span>
+                            <span class="text-[9px] font-black uppercase text-slate-500">${esc(a.machine_id)}</span>
+                            <span class="text-[9px] mono text-slate-600">${utc(a.timestamp).toLocaleTimeString()}</span>
                         </div>
-                        <p class="text-xs font-bold leading-snug">${a.prediction_panne}</p>
+                        <p class="text-xs font-bold leading-snug">${esc(a.texte)}</p>
                     </div>
                 `).join('');
 
@@ -636,28 +659,39 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                         <div class="absolute -right-4 -top-4 opacity-10 group-hover:scale-110 transition-transform">
                             <i data-lucide="cpu" class="w-20 h-20"></i>
                         </div>
-                        <h5 class="text-xl font-black mb-1">${s.machine_id}</h5>
-                        <p class="text-[10px] font-black text-blue-400 uppercase mb-4 tracking-widest">${s.type_capteur}</p>
-                        <p class="text-xs text-slate-500 mb-6 leading-relaxed">${s.description || 'No meta description provided.'}</p>
+                        <h5 class="text-xl font-black mb-1">${esc(s.machine_id)}</h5>
+                        <p class="text-[10px] font-black text-blue-400 uppercase mb-4 tracking-widest">${esc(s.type_capteur)}</p>
+                        <p class="text-xs text-slate-500 mb-6 leading-relaxed">${esc(s.description || 'No meta description provided.')}</p>
                         <div class="flex justify-between items-center">
-                            <span class="px-3 py-1 bg-slate-900 rounded-lg text-[10px] font-bold text-slate-400 border border-slate-800">${s.unite}</span>
+                            <span class="px-3 py-1 bg-slate-900 rounded-lg text-[10px] font-bold text-slate-400 border border-slate-800">${esc(s.unite)}</span>
                             <div class="flex gap-2">
-                                <button class="text-slate-600 hover:text-white transition-colors"><i data-lucide="settings" class="w-4 h-4"></i></button>
-                                <button onclick="deleteSensor('${s.machine_id}')" class="text-red-500/50 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                                <button data-delete="${esc(s.machine_id)}" class="admin-only text-red-500/50 hover:text-red-500 transition-colors"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                             </div>
                         </div>
                     </div>
                 `).join('');
 
-                // Rules
-                const rules = await (await fetch('/api/rules')).json();
+                lucide.createIcons();
+            } catch (e) { console.error("Refresh failed", e); }
+        }
+
+        // Chargées à part : un rafraîchissement périodique déplacerait un curseur en cours de réglage.
+        let regles = [];
+        const horsSeuil = m => {
+            const r = regles.find(r => r.type_capteur === m.type_capteur);
+            return r && (r.type_capteur === 'pression' ? m.valeur < r.seuil_prevention : m.valeur > r.seuil_prevention);
+        };
+
+        async function loadRules() {
+            try {
+                const rules = regles = await api('/api/rules');
                 document.getElementById('list-rules').innerHTML = rules.map(r => `
                     <div class="space-y-6">
                         <div class="flex items-center gap-3">
                             <div class="p-2 bg-blue-500/10 rounded-lg text-blue-400 border border-blue-500/20">
                                 <i data-lucide="zap" class="w-4 h-4"></i>
                             </div>
-                            <h4 class="font-black uppercase tracking-widest text-sm text-slate-300">${r.type_capteur} Protocol</h4>
+                            <h4 class="font-black uppercase tracking-widest text-sm text-slate-300">${esc(r.type_capteur)} Protocol</h4>
                         </div>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
                             <div class="space-y-3">
@@ -665,18 +699,18 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
                                     <label class="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Safety Threshold</label>
                                     <span class="mono text-red-400 font-black">${r.seuil_critique}</span>
                                 </div>
-                                <input type="range" min="0" max="${r.type_capteur === 'temperature' ? 200 : 10}" step="0.1" value="${r.seuil_critique}" 
+                                <input type="range" min="0" max="${{temperature: 200, pression: 50}[r.type_capteur] ?? 10}" step="0.1" value="${r.seuil_critique}" 
                                     class="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-red-500" 
-                                    onchange="updateRule(${r.id}, '${r.type_capteur}', ${r.seuil_prevention}, this.value, '${r.message_alerte}')">
+                                    data-rule="${r.id}" data-champ="seuil_critique" ${currentUser.role === 'admin' ? '' : 'disabled'}>
                             </div>
                             <div class="space-y-3">
                                 <div class="flex justify-between">
                                     <label class="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Warning Band</label>
                                     <span class="mono text-blue-400 font-black">${r.seuil_prevention}</span>
                                 </div>
-                                <input type="range" min="0" max="${r.type_capteur === 'temperature' ? 200 : 10}" step="0.1" value="${r.seuil_prevention}" 
+                                <input type="range" min="0" max="${{temperature: 200, pression: 50}[r.type_capteur] ?? 10}" step="0.1" value="${r.seuil_prevention}" 
                                     class="w-full h-1 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-blue-500" 
-                                    onchange="updateRule(${r.id}, '${r.type_capteur}', this.value, ${r.seuil_critique}, '${r.message_alerte}')">
+                                    data-rule="${r.id}" data-champ="seuil_prevention" ${currentUser.role === 'admin' ? '' : 'disabled'}>
                             </div>
                         </div>
                     </div>
@@ -686,19 +720,19 @@ SYSTEM STATUS: DYNAMIC_SENSING_ENABLED
             } catch (e) { console.log("Refresh error sync"); }
         }
 
-        async function updateRule(id, type, prev, crit, msg) {
-            await fetch(`/api/rules/${id}`, {
-                method: 'PUT',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({
-                    type_capteur: type,
-                    seuil_prevention: parseFloat(prev),
-                    seuil_critique: parseFloat(crit),
-                    message_alerte: msg
-                })
-            });
-            loadAllData();
-        }
+        document.getElementById('list-rules').addEventListener('change', async e => {
+            const r = regles.find(r => r.id === Number(e.target.dataset.rule));
+            if (!r) return;
+            try {
+                await api(`/api/rules/${r.id}`, json('PUT', {
+                    seuil_critique: r.seuil_critique,
+                    seuil_prevention: r.seuil_prevention,
+                    message_alerte: r.message_alerte || '',
+                    [e.target.dataset.champ]: parseFloat(e.target.value)
+                }));
+            } catch (err) { alert(err.message); }
+            loadRules();
+        });
     </script>
 </body>
 </html>
