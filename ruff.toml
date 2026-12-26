@@ -1,6 +1,6 @@
 line-length = 100
 target-version = "py38"
-src = ["app", "bridge", "common", "simulateur", "spark"]
+src = ["app", "bridge", "common", "passerelle", "simulateur", "spark"]
 extend-exclude = ["venv", "spark/data", "tmp"]
 
 [lint]

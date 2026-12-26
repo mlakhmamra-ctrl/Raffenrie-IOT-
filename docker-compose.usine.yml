@@ -1,0 +1,87 @@
+# Installation sur site, en complément de docker-compose.yml. Voir DEPLOIEMENT.md.
+# Dans .env : COMPOSE_FILE=docker-compose.yml:docker-compose.usine.yml
+services:
+  certificats:
+    image: alpine/openssl:3.5.4
+    container_name: certificats
+    restart: "no"
+    network_mode: none
+    entrypoint: ["sh", "/certificats.sh"]
+    environment:
+      SITE_ADRESSE: ${SITE_ADRESSE:?définir SITE_ADRESSE dans .env}
+    volumes:
+      - certs:/certs
+      - ./volumes/usine/certificats.sh:/certificats.sh:ro
+
+  # Seules portes ouvertes sur le réseau : 443 (interface), 80 (renvoi vers 443), 8883 (capteurs).
+  https:
+    image: caddy:2.10-alpine
+    container_name: https
+    restart: unless-stopped
+    networks: [iot-net]
+    depends_on:
+      certificats: {condition: service_completed_successfully}
+      webapp: {condition: service_healthy}
+    environment:
+      SITE_ADRESSE: ${SITE_ADRESSE}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - certs:/certs:ro
+      - ./volumes/usine/Caddyfile:/etc/caddy/Caddyfile:ro
+
+  mqtt:
+    depends_on:
+      certificats: {condition: service_completed_successfully}
+    environment:
+      MQTT_CAPTEURS_PASSWORD: ${MQTT_CAPTEURS_PASSWORD:?définir MQTT_CAPTEURS_PASSWORD dans .env}
+    command: !override
+      - sh
+      - -c
+      - >-
+        mosquitto_passwd -b -c /mosquitto/passwd "$$MQTT_USER" "$$MQTT_PASSWORD" &&
+        mosquitto_passwd -b /mosquitto/passwd capteurs "$$MQTT_CAPTEURS_PASSWORD" &&
+        printf 'user %s\ntopic readwrite sensors/#\ntopic write health\n\nuser capteurs\ntopic write sensors/#\n'
+        "$$MQTT_USER" > /mosquitto/acl &&
+        mkdir -p /mosquitto/tls && cp /certs/serveur.crt /certs/serveur.key /mosquitto/tls/ &&
+        chown -R mosquitto:mosquitto /mosquitto/passwd /mosquitto/acl /mosquitto/tls &&
+        chmod 600 /mosquitto/passwd /mosquitto/acl /mosquitto/tls/serveur.key &&
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
+    ports: !override ["127.0.0.1:1883:1883", "8883:8883"]
+    volumes:
+      - certs:/certs:ro
+      - ./volumes/usine/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  # Automates : démarrée avec « --profile opcua ».
+  passerelle:
+    build: .
+    image: raffinerie-iot-ingestion
+    container_name: passerelle
+    profiles: [opcua]
+    restart: unless-stopped
+    networks: [iot-net]
+    command: python passerelle.py
+    depends_on:
+      mqtt: {condition: service_healthy}
+    environment:
+      MQTT_HOST: mqtt
+      MQTT_USER: ${MQTT_USER}
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+      OPCUA_URL: ${OPCUA_URL:-}
+      OPCUA_USER: ${OPCUA_USER:-}
+      OPCUA_PASSWORD: ${OPCUA_PASSWORD:-}
+      OPCUA_SECURITE: ${OPCUA_SECURITE:-}
+    volumes:
+      - ./volumes/usine:/config:ro
+
+  webapp:
+    environment:
+      SMTP_SERVER: ${SMTP_SERVER:?définir SMTP_SERVER dans .env}
+
+  # Outils de démonstration, inutiles sur site.
+  mailhog:
+    profiles: [outils]
+  pgadmin:
+    profiles: [outils]
+
+volumes:
+  certs:

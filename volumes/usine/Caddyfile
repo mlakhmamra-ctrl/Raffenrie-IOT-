@@ -1,0 +1,15 @@
+{
+	auto_https disable_redirects
+	admin off
+	default_sni {$SITE_ADRESSE}
+}
+
+https://{$SITE_ADRESSE} {
+	tls /certs/serveur.crt /certs/serveur.key
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy webapp:8000
+}
+
+http://{$SITE_ADRESSE} {
+	redir https://{host}{uri} permanent
+}
