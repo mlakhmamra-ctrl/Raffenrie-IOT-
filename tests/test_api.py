@@ -65,9 +65,10 @@ ROUTES = [
     ("DELETE", "/api/sensors/P-101"),
     ("PUT", "/api/rules/1"),
     ("POST", "/api/notify"),
+    ("GET", "/api/history"),
 ]
 CORPS = {
-    "/api/sensors": {"machine_id": "P-1", "type_capteur": "pression", "unite": "bar"},
+    "/api/sensors": {"machine_id": "P-1", "type_capteur": "pression"},
     "/api/rules/1": {"seuil_critique": 130, "seuil_prevention": 110},
     "/api/notify": {"machine_id": "P-1", "message": "m", "severity": "CRITICAL"},
 }
@@ -127,6 +128,19 @@ def test_blocage_apres_cinq_echecs(client):
         for _ in range(6)
     ]
     assert codes == [401] * 5 + [429]
+
+
+def test_unite_imposee_par_le_type(client, cur):
+    corps = {**CORPS["/api/sensors"], "unite": "psi"}
+    assert connecter(client, "admin").post("/api/sensors", json=corps).status_code == 201
+    assert cur.requetes[0][1][2] == "bar"
+
+
+def test_stats_et_historique(client, cur):
+    connecter(client, "operator")
+    assert client.get("/api/stats?machine_id=P-1").json()["critiques_5min"] == 0
+    assert client.get("/api/history?machine_id=P-1").status_code == 200
+    assert client.get("/api/history?machine_id=P-1&minutes=999").status_code == 422
 
 
 def test_capteur_en_double(client, cur):
