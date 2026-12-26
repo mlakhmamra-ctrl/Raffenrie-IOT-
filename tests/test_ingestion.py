@@ -39,6 +39,7 @@ def test_signatures_distinctes():
     palier, fuite = (jouer_panne(t)[-2][1] for t in ("palier", "fuite"))
     assert palier["pression"] > 11 and palier["temperature"] > 90
     assert fuite["pression"] < 8 and fuite["temperature"] < 70 and fuite["vibration"] < 3
+    assert palier["debit"] > 95 and fuite["debit"] < 80
 
 
 def test_la_temperature_ne_saute_jamais():
@@ -56,6 +57,7 @@ def test_marche_normale_sous_les_seuils():
         assert 40 < v["temperature"] < 65
         assert 11 < v["pression"] < 14.5
         assert 0.8 < v["vibration"] < 2.8
+        assert 95 < v["debit"] < 145
 
 
 def test_une_panne_est_toujours_precedee_d_une_degradation():

@@ -24,15 +24,16 @@ from pyspark.ml.classification import RandomForestClassifier
 from pyspark.ml.feature import VectorAssembler
 from pyspark.sql import SparkSession
 
-from transformations import CAPTEURS, SEUIL_RISQUE, fenetres_ml, variables
+from transformations import CAPTEURS as AVEC_DEBIT
+from transformations import SEUIL_RISQUE, fenetres_ml, variables
 
 COLONNES = {
     "temperature": "Temperature",
     "pression": "Pressure",
     "vibration": "Accelerometer1RMS",
-    "debit": "Volume Flow RateRMS",  # absent du système : mesure ce que ce capteur apporterait
+    "debit": "Volume Flow RateRMS",
 }
-AVEC_DEBIT = [*CAPTEURS, "debit"]
+SANS_DEBIT = [c for c in AVEC_DEBIT if c != "debit"]  # mesure ce que le débit apporte
 PLIS = 5
 CALIBRAGE_S = 60  # début d'essai, toujours normal, qui sert de référence
 
@@ -149,8 +150,10 @@ def main(dossier):
         "essais": len(verites),
         "fenetres": len(lignes),
         "part_anormale": round(mean(x["label"] for x in lignes), 3),
-        "valeurs_brutes": evaluer(spark, lignes, CAPTEURS),
-        "ecart_au_demarrage": evaluer(spark, calibrer(lignes, verites, CAPTEURS), CAPTEURS),
+        "valeurs_brutes": evaluer(spark, lignes, SANS_DEBIT),
+        "ecart_au_demarrage": evaluer(
+            spark, calibrer(lignes, verites, SANS_DEBIT), SANS_DEBIT
+        ),
         "avec_debit": evaluer(spark, calibrer(lignes, verites, AVEC_DEBIT), AVEC_DEBIT),
     }
     print("RESULTAT " + json.dumps(resultat, ensure_ascii=False, indent=2))
