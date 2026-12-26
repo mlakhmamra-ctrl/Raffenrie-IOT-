@@ -68,6 +68,7 @@ ROUTES = [
     ("POST", "/api/notify"),
     ("GET", "/api/history"),
     ("GET", "/api/alarms"),
+    ("GET", "/api/trends"),
 ]
 CORPS = {
     "/api/sensors": {"machine_id": "P-1", "type_capteur": "pression"},

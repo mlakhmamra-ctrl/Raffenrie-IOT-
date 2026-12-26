@@ -47,7 +47,7 @@ function duree(ms) {
 }
 
 let utilisateur = null, minuterie = null, regles = [], capteurs = [], mesures = [], alarmes = [];
-let filtre = { heures: 24, niveau: '' }, periode = 10, graphiques = {}, passage = 0;
+let filtre = { heures: 24, niveau: '' }, periode = 10, graphiques = {}, passage = 0, tendances = { date: 0, points: [] };
 const admin = () => utilisateur?.role === 'admin';
 
 async function api(url, methode = 'GET', corps) {
@@ -69,9 +69,13 @@ function annoncer(texte) {
   clearTimeout(effacement);
   effacement = setTimeout(() => { $('#message').hidden = true; }, 5000);
 }
-// Ne touche à la page que si le contenu change : le focus et la sélection sont conservés.
+// Ne touche à la page que si le contenu change, et rend le focus au lien qui l'avait.
 function poser(el, html) {
-  if (el && el._html !== html) { el.innerHTML = html; el._html = html; }
+  if (!el || el._html === html) return;
+  const lienActif = el.contains(document.activeElement) && document.activeElement.getAttribute('href');
+  el.innerHTML = html;
+  el._html = html;
+  if (lienActif) el.querySelector(`a[href="${CSS.escape(lienActif)}"]`)?.focus({ preventScroll: true });
 }
 
 /* ---------- États ---------- */
@@ -98,13 +102,10 @@ const machines = () => [...new Set([...capteurs, ...mesures].map(x => x.machine_
   .map(etatMachine)
   .sort((a, b) => NIVEAUX[a.niveau].rang - NIVEAUX[b.niveau].rang || a.id.localeCompare(b.id, 'fr', { numeric: true }));
 
-const badge = (n, texte) => `<span class="etat ${n}"><svg viewBox="0 0 16 16" aria-hidden="true">${ICONES[n]}</svg>${esc(texte ?? NIVEAUX[n].nom)}</span>`;
+const icone = n => `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONES[n]}</svg>`;
+const badge = (n, texte) => `<span class="etat ${n}">${icone(n)}${esc(texte ?? NIVEAUX[n].nom)}</span>`;
 const lien = id => `<a href="#/machine/${encodeURIComponent(id)}">${esc(id)}</a>`;
-function valeur(m) {
-  if (!m) return '<span class="unite">—</span>';
-  const c = CAPTEURS[m.type_capteur];
-  return `<span class="val ${niveauMesure(m)}">${nombre(m.valeur, c.dec)}</span>`;
-}
+const description = id => [...new Set(capteurs.filter(c => c.machine_id === id).map(c => c.description).filter(Boolean))].join(', ');
 
 // Cause annoncée par le modèle, sinon ce que disent les seuils, puis les capteurs muets.
 function diagnostic(m) {
@@ -130,29 +131,91 @@ function tableAlarmes(liste, vide, avecMachine = true) {
 /* ---------- Pages ---------- */
 const pages = {};
 
+// Jauge en arc : l'aiguille est l'arc plein, le liseré extérieur montre les zones d'alarme.
+function jauge(m, t) {
+  const c = CAPTEURS[t], r = regle(t), v = m.valeurs[t], n = v ? niveauMesure(v) : 'muet', min = c.defaut[0];
+  const max = Math.max(c.defaut[1], r ? r.seuil_critique * 1.1 : 0, r ? r.seuil_prevention * 1.1 : 0);
+  const part = x => Math.min(100, Math.max(0, (x - min) / (max - min) * 100));
+  const zone = (nom, a, b) => b > a ? `<path class="zone z-${nom}" d="M9.3 73.5A47 47 0 1 1 90.7 73.5" pathLength="100" stroke-dasharray="0 ${a.toFixed(1)} ${(b - a).toFixed(1)} 200"/>` : '';
+  const p = r && part(r.seuil_prevention), k = r && part(r.seuil_critique);
+  const zones = !r ? '' : c.basse ? zone('critique', 0, k) + zone('attention', k, p) : zone('attention', p, k) + zone('critique', k, 100);
+  const lu = v ? `${nombre(v.valeur, c.dec)} ${c.unite}, ${NIVEAUX[n].nom.toLowerCase()}` : 'aucune mesure récente';
+  return `<div><svg class="jauge" viewBox="0 0 100 80" role="img" aria-label="${c.nom} : ${lu}"><path class="piste" d="M15.4 70A40 40 0 1 1 84.6 70"/>${zones}
+    <g class="${n === 'normal' ? '' : n}">${v ? `<path class="arc" d="M15.4 70A40 40 0 1 1 84.6 70" pathLength="100" stroke-dasharray="${Math.max(.1, part(v.valeur)).toFixed(1)} 200"/>` : ''}<text x="50" y="55">${v ? nombre(v.valeur, c.dec) : '—'}</text></g><text class="u" x="50" y="70">${c.unite}</text></svg>${c.nom}${tendance(m.id, t, (max - min) / 8)}</div>`;
+}
+// Trente dernières minutes. L'amplitude minimale évite de faire passer du bruit pour une dérive.
+function tendance(id, t, amplitude) {
+  const points = tendances.points.filter(p => p.machine_id === id && p.type_capteur === t), fin = tendances.date;
+  let bas = Math.min(...points.map(p => p.valeur)), haut = Math.max(...points.map(p => p.valeur)), avant = -Infinity, d = '';
+  if (haut - bas < amplitude) { const milieu = (haut + bas) / 2; bas = milieu - amplitude / 2; haut = milieu + amplitude / 2; }
+  for (const p of points) {
+    const x = utc(p.timestamp).getTime();
+    d += `${x - avant > 90000 ? 'M' : 'L'}${(100 - (fin - x) / 18000).toFixed(1)} ${(24 - (p.valeur - bas) / (haut - bas) * 22).toFixed(1)}`;
+    avant = x;
+  }
+  return `<svg class="tendance" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true"><path d="${d}"/></svg>`;
+}
+// Une panne = les alarmes critiques d'une machine séparées de moins d'une minute. Elle compte comme
+// anticipée seulement si l'IA l'a annoncée avant le tout premier seuil critique.
+function preavis() {
+  const critiques = alarmes.filter(a => a.source !== 'ia' && a.critique_debut)
+    .map(a => ({ id: a.machine_id, debut: utc(a.critique_debut).getTime(), fin: utc(a.fin).getTime() })).sort((a, b) => a.debut - b.debut);
+  const pannes = [];
+  for (const c of critiques) {
+    const p = pannes.findLast(x => x.id === c.id);
+    if (p && c.debut <= p.fin + 60000) p.fin = Math.max(p.fin, c.fin);
+    else pannes.push({ ...c });
+  }
+  const gains = pannes.map(p => p.debut - Math.min(p.debut, ...alarmes
+    .filter(a => a.source === 'ia' && a.machine_id === p.id && utc(a.fin).getTime() >= p.debut - 60000).map(a => utc(a.debut).getTime()))).filter(g => g > 0);
+  return { pannes: pannes.length, anticipees: gains.length, moyenne: gains.reduce((a, b) => a + b, 0) / gains.length };
+}
+function indicateurs(liste) {
+  const actives = alarmes.filter(a => a.active), critiques = alarmes.filter(a => a.niveau === 'critique'), p = preavis();
+  const derniere = Math.max(...critiques.map(a => utc(a.fin).getTime()));
+  return [
+    ['Machines en bon état', `${liste.filter(m => m.niveau === 'normal').length} sur ${liste.length}`, 'en ce moment'],
+    ['Alarmes en cours', actives.length, actives.length ? `dont ${pluriel(actives.filter(a => a.niveau === 'critique').length, 'critique', 'critiques')}` : 'aucune action nécessaire'],
+    ['Dernière alarme critique', !critiques.length ? 'Aucune' : critiques.some(a => a.active) ? 'En cours' : `il y a ${duree(Date.now() - derniere)}`, pluriel(critiques.length, 'alarme critique', 'alarmes critiques') + ' sur 24 h'],
+    ["Avance moyenne de l'IA", p.anticipees ? duree(p.moyenne) : '—', p.pannes ? `${pluriel(p.anticipees, 'panne annoncée', 'pannes annoncées')} à temps sur ${p.pannes} en 24 h` : 'aucune panne sur 24 h']
+  ].map(([nom, chiffre, precision]) => `<div><dt>${nom}</dt><dd class="chiffre">${chiffre}</dd><dd class="precision">${precision}</dd></div>`).join('');
+}
+
 pages[''] = {
-  titre: "Vue d'ensemble",
-  cadre: `<div class="entete"><div><h1 id="resume"></h1><p class="note" id="resume-detail"></p></div></div>
-    <section class="panneau"><header><h2>Machines</h2></header><div id="parc"></div></section>
-    <section class="panneau"><header><h2>Dernières alarmes</h2><a href="#/alarmes">Voir toutes les alarmes</a></header><div id="recentes"></div></section>`,
-  afficher() {
-    const liste = machines(), anormales = liste.filter(m => m.niveau !== 'normal');
-    const critiques = liste.filter(m => m.niveau === 'critique').length;
-    poser($('#resume'), !liste.length ? 'Aucune machine enregistrée'
-      : !anormales.length ? (liste.length > 1 ? `Les ${liste.length} machines fonctionnent normalement` : 'La machine fonctionne normalement')
+  titre: 'Accueil',
+  cadre: `<section class="hero ciel"><img class="paysage" src="raffinerie.svg" alt=""><p id="date"></p><h1 id="resume"></h1><p class="hero-detail" id="resume-detail"></p><div id="resume-action"></div></section>
+    <dl class="indicateurs" id="indicateurs"></dl>
+    <div class="accueil"><section><h2>Vos machines</h2><div class="cartes" id="parc"></div></section>
+    <section class="panneau"><header><h2>Dernières alarmes</h2><a href="#/alarmes">Tout voir</a></header><div id="recentes"></div></section></div>`,
+  async afficher() {
+    this.dessiner();
+    if (Date.now() - tendances.date < 30000) return;
+    const n = passage, points = await api('/api/trends');
+    tendances = { date: Date.now(), points };
+    if (n === passage) this.dessiner();
+  },
+  dessiner() {
+    const liste = machines(), anormales = liste.filter(m => m.niveau !== 'normal'), maintenant = new Date();
+    poser($('#date'), `${maintenant.getHours() >= 18 || maintenant.getHours() < 5 ? 'Bonsoir' : 'Bonjour'}, nous sommes le ${maintenant.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}`);
+    poser($('#resume'), !liste.length ? 'Ajoutez votre première machine'
+      : !anormales.length ? 'Tout fonctionne normalement'
       : `${pluriel(anormales.length, 'machine demande', 'machines demandent')} votre attention`);
-    poser($('#resume-detail'), !liste.length ? 'Ajoutez une première machine depuis la page Machines.'
-      : `${pluriel(liste.length, 'machine surveillée', 'machines surveillées')}${critiques ? `, dont ${critiques} en état critique` : ''}.`);
-    poser($('#parc'), !liste.length ? '<p class="vide">Aucune machine.</p>' : `<div class="defile"><table><thead><tr><th>Machine</th><th>État</th>${Object.values(CAPTEURS).map(c => `<th class="num">${c.nom} (${c.unite})</th>`).join('')}<th>Diagnostic</th></tr></thead><tbody>${liste.map(m => `
-      <tr><td>${lien(m.id)}</td><td>${badge(m.niveau)}</td>${Object.keys(CAPTEURS).map(t => `<td class="num">${valeur(m.valeurs[t])}</td>`).join('')}
-      <td>${diagnostic(m)}</td></tr>`).join('')}</tbody></table></div>`);
-    poser($('#recentes'), tableAlarmes(alarmes.slice(0, 8), 'Aucune alarme ces dernières 24 heures.'));
+    poser($('#resume-detail'), !liste.length ? 'Elle apparaîtra ici dès son enregistrement.'
+      : !anormales.length ? `${pluriel(liste.length, 'machine surveillée', 'machines surveillées')} en continu, aucune anomalie détectée.`
+      : `${pluriel(liste.length - anormales.length, 'autre machine fonctionne', 'autres machines fonctionnent')} normalement.`);
+    poser($('#resume-action'), !liste.length ? '<a class="bouton" href="#/machines">Ajouter une machine</a>'
+      : anormales.length ? `<a class="bouton" href="#/machine/${encodeURIComponent(anormales[0].id)}">Examiner ${esc(anormales[0].id)}</a>` : '');
+    poser($('#indicateurs'), indicateurs(liste));
+    poser($('#parc'), !liste.length ? '<p class="vide">Aucune machine.</p>' : liste.map(m => `<article class="carte alerte-${m.niveau}"><header><div><h3>${lien(m.id)}</h3><p>${esc(description(m.id))}</p></div>${badge(m.niveau)}</header>
+      <div class="jauges">${Object.keys(CAPTEURS).filter(t => m.valeurs[t] || m.prevus.includes(t)).map(t => jauge(m, t)).join('')}</div><p class="constat">${diagnostic(m)}</p></article>`).join(''));
+    poser($('#recentes'), !alarmes.length ? '<p class="vide">Aucune alarme ces dernières 24 heures.</p>' : `<ul class="fil">${alarmes.slice(0, 7).map(a => `<li><span class="pastille ${a.niveau}">${icone(a.niveau)}</span><div><p><strong>${esc(libelleAlarme(a))}</strong></p>
+      <p>${lien(a.machine_id)}, ${NIVEAUX[a.niveau].nom.toLowerCase()}</p><p class="quand">${quand(utc(a.debut))}, ${a.active ? '<strong>en cours</strong>' : `durée ${duree(utc(a.fin) - utc(a.debut))}`}</p></div></li>`).join('')}</ul>`);
   }
 };
 
 pages.machine = {
   titre: 'Machine',
-  cadre: id => `<div class="entete"><div><p><a href="#/">Vue d'ensemble</a></p><h1>${esc(id)}</h1><p id="m-etat"></p></div>
+  cadre: id => `<div class="entete"><div><p><a href="#/">Retour à l'accueil</a></p><h1>${esc(id)}</h1><p class="note">${esc(description(id))}</p><p id="m-etat"></p></div>
     <div class="segment" role="group" aria-label="Période affichée">${[[10, '10 min'], [60, '1 h'], [480, '8 h'], [1440, '24 h']].map(([v, t]) => `<button type="button" data-periode="${v}" aria-pressed="${v === periode}">${t}</button>`).join('')}</div></div>
     <div class="courbes">${Object.entries(CAPTEURS).map(([t, c]) => `<section class="panneau courbe" id="c-${t}"><div class="courbe-infos"><h2>${c.nom}</h2><p class="grand"></p><dl></dl></div><div class="courbe-trace"><canvas role="img" aria-label="Évolution : ${c.nom}"></canvas></div></section>`).join('')}</div>
     <section class="panneau"><header><h2>Alarmes des dernières 24 heures</h2></header><div id="m-alarmes"></div></section>`,
@@ -198,12 +261,12 @@ pages.seuils = {
 
 pages.machines = {
   titre: 'Machines',
-  cadre: () => `<div class="entete"><div><h1>Machines et capteurs</h1><p class="note">Une machine ajoutée ici apparaît aussitôt dans la vue d'ensemble.</p></div>${admin() ? '<button class="principal" type="button" data-ajout>Ajouter une machine</button>' : ''}</div>
+  cadre: () => `<div class="entete"><div><h1>Machines et capteurs</h1><p class="note">Une machine ajoutée ici apparaît aussitôt sur la page d'accueil.</p></div>${admin() ? '<button class="principal" type="button" data-ajout>Ajouter une machine</button>' : ''}</div>
     <section class="panneau" id="liste-machines"></section>`,
   afficher() {
     const ids = [...new Set(capteurs.map(c => c.machine_id))];
     poser($('#liste-machines'), !ids.length ? '<p class="vide">Aucune machine enregistrée.</p>' : `<div class="defile"><table><thead><tr><th>Machine</th><th>Capteurs</th><th>Description</th>${admin() ? '<th></th>' : ''}</tr></thead><tbody>${ids.map(id => { const cs = capteurs.filter(c => c.machine_id === id); return `
-      <tr><td>${lien(id)}</td><td>${cs.map(c => esc(CAPTEURS[c.type_capteur]?.nom ?? c.type_capteur)).join(', ')}</td><td>${esc([...new Set(cs.map(c => c.description).filter(Boolean))].join(', ')) || '<span class="unite">—</span>'}</td>${admin() ? `<td class="num"><button class="danger" type="button" data-supprimer="${esc(id)}" aria-label="Supprimer ${esc(id)}">Supprimer</button></td>` : ''}</tr>`; }).join('')}</tbody></table></div>`);
+      <tr><td>${lien(id)}</td><td>${cs.map(c => esc(CAPTEURS[c.type_capteur]?.nom ?? c.type_capteur)).join(', ')}</td><td>${esc(description(id)) || '<span class="unite">—</span>'}</td>${admin() ? `<td class="num"><button class="danger" type="button" data-supprimer="${esc(id)}" aria-label="Supprimer ${esc(id)}">Supprimer</button></td>` : ''}</tr>`; }).join('')}</tbody></table></div>`);
   }
 };
 
@@ -221,14 +284,21 @@ pages.services = {
 
 /* ---------- Courbes ---------- */
 const couleur = nom => getComputedStyle(document.documentElement).getPropertyValue(nom).trim();
+function degrade({ chart: { ctx, chartArea: z } }) {
+  if (!z) return 'transparent';
+  const g = ctx.createLinearGradient(0, z.top, 0, z.bottom), accent = couleur('--accent');
+  g.addColorStop(0, accent + '55');
+  g.addColorStop(1, accent + '00');
+  return g;
+}
 function creerGraphique(canvas, type) {
   const c = CAPTEURS[type], court = periode <= 60;
-  const police = { family: 'Plex, sans-serif', size: 12 }, gris = couleur('--encre-2');
+  const police = { family: 'Manrope, sans-serif', size: 12 }, gris = couleur('--encre-2');
   const ligneSeuil = (nom, tirets) => ({ data: [], borderColor: couleur(nom), borderWidth: 1.5, borderDash: tirets, pointRadius: 0, pointHitRadius: 0 });
   return new Chart(canvas, {
     type: 'line',
     data: { datasets: [
-      { data: [], borderColor: couleur('--accent'), borderWidth: 2, pointRadius: 0, pointHitRadius: 20 },
+      { data: [], borderColor: couleur('--accent'), borderWidth: 2.5, pointRadius: 0, pointHitRadius: 20, fill: 'start', backgroundColor: degrade },
       ligneSeuil('--attention', [6, 4]), ligneSeuil('--critique', [])
     ] },
     options: {
@@ -424,7 +494,8 @@ $('#deconnexion').addEventListener('click', async () => { await fetch('/api/logo
 
 function appliquerTheme(t) {
   document.documentElement.dataset.theme = t;
-  $('#theme').textContent = t === 'sombre' ? 'Thème clair' : 'Thème sombre';
+  $('#theme').title = t === 'sombre' ? 'Passer au thème clair' : 'Passer au thème sombre';
+  $('#theme').setAttribute('aria-label', $('#theme').title);
 }
 appliquerTheme(localStorage.getItem('theme') === 'sombre' ? 'sombre' : 'clair');
 $('#theme').addEventListener('click', () => {

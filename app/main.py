@@ -332,6 +332,7 @@ WITH brut AS (
     FROM marques
 )
 SELECT machine_id, source, min(timestamp) AS debut, max(timestamp) AS fin,
+       min(timestamp) FILTER (WHERE critique) AS critique_debut,
        CASE WHEN source = 'ia' THEN 'prediction'
             WHEN bool_or(critique) THEN 'critique' ELSE 'attention' END AS niveau,
        CASE WHEN source = 'pression' THEN min(valeur) ELSE max(valeur) END AS extreme,
@@ -362,6 +363,19 @@ def dernieres_mesures():
             "SELECT DISTINCT ON (machine_id, type_capteur) * FROM mesures_filtrees "
             "WHERE timestamp > (now() AT TIME ZONE 'utc') - INTERVAL '24 hours' "
             "ORDER BY machine_id, type_capteur, timestamp DESC"
+        )
+        return cur.fetchall()
+
+
+@app.get("/api/trends", dependencies=[Depends(utilisateur)])
+def tendances():
+    """Trente dernières minutes de toutes les machines, en 60 points par capteur."""
+    with db.curseur() as cur:
+        cur.execute(
+            "SELECT machine_id, type_capteur, avg(valeur) AS valeur, "
+            "time_bucket(INTERVAL '30 seconds', timestamp) AS timestamp FROM mesures_filtrees "
+            "WHERE timestamp > (now() AT TIME ZONE 'utc') - INTERVAL '30 minutes' "
+            "GROUP BY 1, 2, 4 ORDER BY 4"
         )
         return cur.fetchall()
 
