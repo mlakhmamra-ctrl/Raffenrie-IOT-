@@ -89,6 +89,13 @@ async def proteger_acces_partage(request: Request, call_next):
     reponse.headers["X-Content-Type-Options"] = "nosniff"
     reponse.headers["X-Frame-Options"] = "DENY"
     reponse.headers["Referrer-Policy"] = "same-origin"
+    # Tout est servi localement : l'interface marche sans Internet et refuse tout script externe.
+    if not request.url.path.startswith(("/docs", "/redoc")):
+        reponse.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; object-src 'none'; "
+            "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        )
+    reponse.headers.setdefault("Cache-Control", "no-cache")
     return reponse
 
 
@@ -303,49 +310,77 @@ def modifier_regle(rule_id: int, r: Regle):
 
 
 # --- Données ---
-@app.get("/api/stats", dependencies=[Depends(utilisateur)])
-def statistiques(
-    machine_id: Optional[str] = Query(None, max_length=50), limite: int = Query(12, ge=1, le=200)
+# Les alertes sont enregistrées à chaque mesure (toutes les 2 s). Un opérateur veut voir
+# UNE alarme avec un début et une fin : on regroupe celles séparées de moins d'une minute.
+ALARMES_SQL = """
+WITH brut AS (
+    SELECT timestamp, machine_id, type_capteur AS source, valeur,
+           prediction_panne LIKE 'ALERTE%%' AS critique, NULL AS cause
+    FROM predictions_ia
+    WHERE timestamp > (now() AT TIME ZONE 'utc') - make_interval(hours => %(heures)s)
+    UNION ALL
+    SELECT timestamp, machine_id, 'ia', substring(message FROM '([0-9]+) %%')::float,
+           FALSE, substring(message FROM 'IA : (.*) \\(')
+    FROM predictions_ml
+    WHERE timestamp > (now() AT TIME ZONE 'utc') - make_interval(hours => %(heures)s)
+), marques AS (
+    SELECT *, CASE WHEN timestamp - lag(timestamp) OVER w > INTERVAL '1 minute'
+                   THEN 1 ELSE 0 END AS rupture
+    FROM brut WINDOW w AS (PARTITION BY machine_id, source ORDER BY timestamp)
+), episodes AS (
+    SELECT *, sum(rupture) OVER (PARTITION BY machine_id, source ORDER BY timestamp) AS episode
+    FROM marques
+)
+SELECT machine_id, source, min(timestamp) AS debut, max(timestamp) AS fin,
+       CASE WHEN source = 'ia' THEN 'prediction'
+            WHEN bool_or(critique) THEN 'critique' ELSE 'attention' END AS niveau,
+       CASE WHEN source = 'pression' THEN min(valeur) ELSE max(valeur) END AS extreme,
+       (array_agg(cause ORDER BY timestamp DESC))[1] AS cause,
+       max(timestamp) > (now() AT TIME ZONE 'utc') - INTERVAL '30 seconds' AS active
+FROM episodes
+WHERE %(machine)s::text IS NULL OR machine_id = %(machine)s
+GROUP BY machine_id, source, episode
+ORDER BY active DESC, debut DESC
+LIMIT 500
+"""
+
+
+@app.get("/api/alarms", dependencies=[Depends(utilisateur)])
+def alarmes(
+    heures: int = Query(24, ge=1, le=720), machine_id: Optional[str] = Query(None, max_length=50)
 ):
-    params = {"m": machine_id, "n": limite}
-    filtre = "WHERE machine_id = %(m)s" if machine_id else ""
     with db.curseur() as cur:
-        resultat = {}
-        for cle, table in (
-            ("measures", "mesures_filtrees"),
-            ("alerts", "predictions_ia"),
-            ("ml_alerts", "predictions_ml"),
-            ("kpis", "kpi_indicateurs"),
-        ):
-            cur.execute(
-                f"SELECT * FROM {table} {filtre} ORDER BY timestamp DESC LIMIT %(n)s", params
-            )
-            resultat[cle] = cur.fetchall()
-        # État présent de chaque machine ; au-delà de 2 minutes, une mesure n'en dit plus rien.
+        cur.execute(ALARMES_SQL, {"heures": heures, "machine": machine_id})
+        return cur.fetchall()
+
+
+@app.get("/api/latest", dependencies=[Depends(utilisateur)])
+def dernieres_mesures():
+    """Dernière mesure de chaque capteur. Au-delà de 24 h, il est considéré comme muet."""
+    with db.curseur() as cur:
         cur.execute(
             "SELECT DISTINCT ON (machine_id, type_capteur) * FROM mesures_filtrees "
-            "WHERE timestamp > (now() AT TIME ZONE 'utc') - INTERVAL '2 minutes' "
+            "WHERE timestamp > (now() AT TIME ZONE 'utc') - INTERVAL '24 hours' "
             "ORDER BY machine_id, type_capteur, timestamp DESC"
         )
-        resultat["latest"] = cur.fetchall()
-        cur.execute(
-            f"SELECT count(*) AS n FROM predictions_ia {filtre} {'AND' if filtre else 'WHERE'} "
-            "prediction_panne LIKE 'ALERTE%%' "
-            "AND timestamp > (now() AT TIME ZONE 'utc') - INTERVAL '5 minutes'",
-            params,
-        )
-        resultat["critiques_5min"] = (cur.fetchone() or {"n": 0})["n"]
-    return resultat
+        return cur.fetchall()
 
 
 @app.get("/api/history", dependencies=[Depends(utilisateur)])
-def historique(machine_id: str = Query(max_length=50), minutes: int = Query(10, ge=1, le=60)):
+def historique(machine_id: str = Query(max_length=50), minutes: int = Query(10, ge=1, le=1440)):
+    """Courbes d'une machine, réduites à 300 points par capteur.
+
+    Chaque point garde la valeur la plus défavorable de son intervalle : une
+    moyenne ferait disparaître les pics.
+    """
     with db.curseur() as cur:
         cur.execute(
-            "SELECT timestamp, type_capteur, valeur FROM mesures_filtrees WHERE machine_id = %s "
+            "SELECT time_bucket(make_interval(secs => %s), timestamp) AS timestamp, type_capteur, "
+            "CASE WHEN type_capteur = 'pression' THEN min(valeur) ELSE max(valeur) END AS valeur "
+            "FROM mesures_filtrees WHERE machine_id = %s "
             "AND timestamp > (now() AT TIME ZONE 'utc') - make_interval(mins => %s) "
-            "ORDER BY timestamp",
-            (machine_id, minutes),
+            "GROUP BY 1, 2 ORDER BY 1",
+            (max(2, minutes * 60 // 300), machine_id, minutes),
         )
         return cur.fetchall()
 
