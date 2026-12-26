@@ -128,6 +128,21 @@ function tableAlarmes(liste, vide, avecMachine = true) {
     <td>${a.active ? '<strong>En cours</strong>' : duree(utc(a.fin) - utc(a.debut))}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
+/* ---------- Vue 3D ---------- */
+// part : position entre le bas de l'échelle et le seuil critique. debit : pression rapportée au seuil d'attention.
+function animerUsine() {
+  window.Usine?.maj(machines().map(m => ({ id: m.id, niveau: m.niveau, mesures: Object.fromEntries(Object.entries(m.valeurs).map(([t, v]) => {
+    const r = regle(t), min = CAPTEURS[t].defaut[0];
+    return [t, { niveau: niveauMesure(v), part: r ? Math.max(0, (v.valeur - min) / (r.seuil_critique - min)) : 0, debit: r ? v.valeur / r.seuil_prevention : 1 }];
+  })) })));
+}
+function placerCamera() {
+  const [nom, arg] = $('#application').hidden ? ['connexion', ''] : route();
+  document.documentElement.dataset.vue = nom || 'accueil';
+  window.Usine?.vue(nom, arg);
+}
+addEventListener('usine-prete', () => { animerUsine(); placerCamera(); });
+
 /* ---------- Pages ---------- */
 const pages = {};
 
@@ -183,7 +198,7 @@ function indicateurs(liste) {
 
 pages[''] = {
   titre: 'Accueil',
-  cadre: `<section class="hero"><h1 id="resume"></h1><div id="resume-action"></div></section>
+  cadre: `<section class="hero"><h1 id="resume"></h1><div id="resume-action"></div><div id="etiquettes"></div></section>
     <dl class="indicateurs" id="indicateurs"></dl>
     <div class="accueil"><section><h2 class="sur-photo">Vos machines</h2><div class="cartes" id="parc"></div></section>
     <section class="panneau"><header><h2>Dernières alarmes</h2><a href="#/alarmes">Tout voir</a></header><div id="recentes"></div></section></div>`,
@@ -201,6 +216,7 @@ pages[''] = {
       : `${pluriel(anormales.length, 'machine demande', 'machines demandent')} votre attention`);
     poser($('#resume-action'), !liste.length ? '<a class="bouton" href="#/machines">Ajouter une machine</a>'
       : anormales.length ? `<a class="bouton" href="#/machine/${encodeURIComponent(anormales[0].id)}">Examiner ${esc(anormales[0].id)}</a>` : '');
+    poser($('#etiquettes'), liste.map(m => `<a class="etiquette ${m.niveau}" data-ancre="${esc(m.id)}" href="#/machine/${encodeURIComponent(m.id)}">${icone(m.niveau)}${esc(m.id)}</a>`).join(''));
     poser($('#indicateurs'), indicateurs(liste));
     poser($('#parc'), !liste.length ? '<p class="vide">Aucune machine.</p>' : liste.map(m => `<article class="carte alerte-${m.niveau}"><header><div><h3>${lien(m.id)}</h3></div>${badge(m.niveau)}</header>
       <div class="jauges">${Object.keys(CAPTEURS).filter(t => m.valeurs[t] || m.prevus.includes(t)).map(t => jauge(m, t)).join('')}</div>${m.niveau === 'normal' ? '' : `<p class="constat">${diagnostic(m)}</p>`}</article>`).join(''));
@@ -211,7 +227,7 @@ pages[''] = {
 
 pages.machine = {
   titre: 'Machine',
-  cadre: id => `<div class="entete"><div><p><a href="#/">Retour à l'accueil</a></p><h1>${esc(id)}</h1><p class="note">${esc(description(id))}</p><p id="m-etat"></p></div>
+  cadre: id => `<div class="entete scene"><div id="m-etiquettes"></div><div><p><a href="#/">Retour à l'accueil</a></p><h1>${esc(id)}</h1><p class="note">${esc(description(id))}</p><p id="m-etat"></p></div>
     <div class="segment" role="group" aria-label="Période affichée">${[[10, '10 min'], [60, '1 h'], [480, '8 h'], [1440, '24 h']].map(([v, t]) => `<button type="button" data-periode="${v}" aria-pressed="${v === periode}">${t}</button>`).join('')}</div></div>
     <div class="courbes">${Object.entries(CAPTEURS).map(([t, c]) => `<section class="panneau courbe" id="c-${t}"><div class="courbe-infos"><h2>${c.nom}</h2><p class="grand"></p><dl></dl></div><div class="courbe-trace"><canvas role="img" aria-label="Évolution : ${c.nom}"></canvas></div></section>`).join('')}</div>
     <section class="panneau"><header><h2>Alarmes des dernières 24 heures</h2></header><div id="m-alarmes"></div></section>`,
@@ -221,6 +237,7 @@ pages.machine = {
   async afficher(id) {
     const n = ++passage, m = etatMachine(id);
     poser($('#m-etat'), badge(m.niveau) + (m.ia ? ` <strong>${esc(libelleAlarme(m.ia))}</strong>, ${pic(m.ia)}` : ''));
+    poser($('#m-etiquettes'), Object.values(m.valeurs).map(v => `<span class="etiquette ${niveauMesure(v)}" data-ancre="${esc(id)}:${v.type_capteur}">${icone(niveauMesure(v))}${nombre(v.valeur, CAPTEURS[v.type_capteur].dec)} ${CAPTEURS[v.type_capteur].unite}</span>`).join(''));
     for (const [t, c] of Object.entries(CAPTEURS)) {
       const r = regle(t), v = m.valeurs[t], signe = c.basse ? '<' : '>';
       $(`#c-${t}`).hidden = !v && !m.prevus.includes(t);
@@ -343,6 +360,7 @@ function ouvrir(deplacerFocus = true) {
     if (a.getAttribute('href') === `#/${nom}` || (nom === 'machine' && a.getAttribute('href') === '#/')) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
+  placerCamera();
   p.monter?.();
   if (deplacerFocus) { $('#page').focus({ preventScroll: true }); scrollTo(0, 0); }
   return afficher();
@@ -361,6 +379,7 @@ async function rafraichir() {
   try {
     [capteurs, mesures, alarmes, regles] = await Promise.all([api('/api/sensors'), api('/api/latest'), api('/api/alarms'), api('/api/rules')]);
     liaison();
+    animerUsine();
     const actives = alarmes.filter(a => a.active).length;
     $('#nb-alarmes').hidden = !actives;
     $('#nb-alarmes').textContent = actives;
@@ -459,6 +478,10 @@ async function enregistrerSeuils(f) {
 
 /* ---------- Événements ---------- */
 $('#page').addEventListener('click', e => {
+  if (e.target.matches('#page, .hero, #resume')) {
+    const id = window.Usine?.viser(e);
+    if (id) location.hash = `#/machine/${encodeURIComponent(id)}`;
+  }
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.periode) {
@@ -504,5 +527,6 @@ $('#theme').addEventListener('click', () => {
 fetch('/api/me').then(r => {
   if (r.ok) return entrer();
   $('#connexion').hidden = false;
+  placerCamera();
   $('#form-connexion').username.focus();
 }).catch(() => { $('#connexion').hidden = false; $('#erreur-connexion').textContent = 'Serveur injoignable.'; });
