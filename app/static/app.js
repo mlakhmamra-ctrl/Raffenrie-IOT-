@@ -174,16 +174,16 @@ function indicateurs(liste) {
   const actives = alarmes.filter(a => a.active), critiques = alarmes.filter(a => a.niveau === 'critique'), p = preavis();
   const derniere = Math.max(...critiques.map(a => utc(a.fin).getTime()));
   return [
-    ['Machines en bon état', `${liste.filter(m => m.niveau === 'normal').length} sur ${liste.length}`, 'en ce moment'],
-    ['Alarmes en cours', actives.length, actives.length ? `dont ${pluriel(actives.filter(a => a.niveau === 'critique').length, 'critique', 'critiques')}` : 'aucune action nécessaire'],
-    ['Dernière alarme critique', !critiques.length ? 'Aucune' : critiques.some(a => a.active) ? 'En cours' : `il y a ${duree(Date.now() - derniere)}`, pluriel(critiques.length, 'alarme critique', 'alarmes critiques') + ' sur 24 h'],
-    ["Avance moyenne de l'IA", p.anticipees ? duree(p.moyenne) : '—', p.pannes ? `${pluriel(p.anticipees, 'panne annoncée', 'pannes annoncées')} à temps sur ${p.pannes} en 24 h` : 'aucune panne sur 24 h']
-  ].map(([nom, chiffre, precision]) => `<div><dt>${nom}</dt><dd class="chiffre">${chiffre}</dd><dd class="precision">${precision}</dd></div>`).join('');
+    ['Machines en bon état', `${liste.filter(m => m.niveau === 'normal').length} sur ${liste.length}`, ''],
+    ['Alarmes en cours', actives.length, actives.length ? `dont ${pluriel(actives.filter(a => a.niveau === 'critique').length, 'critique', 'critiques')}` : ''],
+    ['Dernière alarme critique', !critiques.length ? 'Aucune' : critiques.some(a => a.active) ? 'En cours' : `il y a ${duree(Date.now() - derniere)}`, ''],
+    ["Avance moyenne de l'IA", p.anticipees ? duree(p.moyenne) : '—', p.pannes ? `${p.anticipees} sur ${pluriel(p.pannes, 'panne', 'pannes')} en 24 h` : '']
+  ].map(([nom, chiffre, precision]) => `<div><dt>${nom}</dt><dd class="chiffre">${chiffre}</dd>${precision && `<dd class="precision">${precision}</dd>`}</div>`).join('');
 }
 
 pages[''] = {
   titre: 'Accueil',
-  cadre: `<section class="hero ciel"><img class="paysage" src="raffinerie.svg" alt=""><p id="date"></p><h1 id="resume"></h1><p class="hero-detail" id="resume-detail"></p><div id="resume-action"></div></section>
+  cadre: `<section class="hero ciel"><img class="paysage" src="raffinerie.svg" alt=""><h1 id="resume"></h1><div id="resume-action"></div></section>
     <dl class="indicateurs" id="indicateurs"></dl>
     <div class="accueil"><section><h2>Vos machines</h2><div class="cartes" id="parc"></div></section>
     <section class="panneau"><header><h2>Dernières alarmes</h2><a href="#/alarmes">Tout voir</a></header><div id="recentes"></div></section></div>`,
@@ -195,21 +195,17 @@ pages[''] = {
     if (n === passage) this.dessiner();
   },
   dessiner() {
-    const liste = machines(), anormales = liste.filter(m => m.niveau !== 'normal'), maintenant = new Date();
-    poser($('#date'), `${maintenant.getHours() >= 18 || maintenant.getHours() < 5 ? 'Bonsoir' : 'Bonjour'}, nous sommes le ${maintenant.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}`);
+    const liste = machines(), anormales = liste.filter(m => m.niveau !== 'normal');
     poser($('#resume'), !liste.length ? 'Ajoutez votre première machine'
       : !anormales.length ? 'Tout fonctionne normalement'
       : `${pluriel(anormales.length, 'machine demande', 'machines demandent')} votre attention`);
-    poser($('#resume-detail'), !liste.length ? 'Elle apparaîtra ici dès son enregistrement.'
-      : !anormales.length ? `${pluriel(liste.length, 'machine surveillée', 'machines surveillées')} en continu, aucune anomalie détectée.`
-      : `${pluriel(liste.length - anormales.length, 'autre machine fonctionne', 'autres machines fonctionnent')} normalement.`);
     poser($('#resume-action'), !liste.length ? '<a class="bouton" href="#/machines">Ajouter une machine</a>'
       : anormales.length ? `<a class="bouton" href="#/machine/${encodeURIComponent(anormales[0].id)}">Examiner ${esc(anormales[0].id)}</a>` : '');
     poser($('#indicateurs'), indicateurs(liste));
-    poser($('#parc'), !liste.length ? '<p class="vide">Aucune machine.</p>' : liste.map(m => `<article class="carte alerte-${m.niveau}"><header><div><h3>${lien(m.id)}</h3><p>${esc(description(m.id))}</p></div>${badge(m.niveau)}</header>
-      <div class="jauges">${Object.keys(CAPTEURS).filter(t => m.valeurs[t] || m.prevus.includes(t)).map(t => jauge(m, t)).join('')}</div><p class="constat">${diagnostic(m)}</p></article>`).join(''));
-    poser($('#recentes'), !alarmes.length ? '<p class="vide">Aucune alarme ces dernières 24 heures.</p>' : `<ul class="fil">${alarmes.slice(0, 7).map(a => `<li><span class="pastille ${a.niveau}">${icone(a.niveau)}</span><div><p><strong>${esc(libelleAlarme(a))}</strong></p>
-      <p>${lien(a.machine_id)}, ${NIVEAUX[a.niveau].nom.toLowerCase()}</p><p class="quand">${quand(utc(a.debut))}, ${a.active ? '<strong>en cours</strong>' : `durée ${duree(utc(a.fin) - utc(a.debut))}`}</p></div></li>`).join('')}</ul>`);
+    poser($('#parc'), !liste.length ? '<p class="vide">Aucune machine.</p>' : liste.map(m => `<article class="carte alerte-${m.niveau}"><header><div><h3>${lien(m.id)}</h3></div>${badge(m.niveau)}</header>
+      <div class="jauges">${Object.keys(CAPTEURS).filter(t => m.valeurs[t] || m.prevus.includes(t)).map(t => jauge(m, t)).join('')}</div>${m.niveau === 'normal' ? '' : `<p class="constat">${diagnostic(m)}</p>`}</article>`).join(''));
+    poser($('#recentes'), !alarmes.length ? '<p class="vide">Aucune alarme ces dernières 24 heures.</p>' : `<ul class="fil">${alarmes.slice(0, 5).map(a => `<li><span class="pastille ${a.niveau}" role="img" aria-label="${NIVEAUX[a.niveau].nom}">${icone(a.niveau)}</span><div><p><strong>${esc(libelleAlarme(a))}</strong></p>
+      <p class="quand">${lien(a.machine_id)}, ${a.active ? '<strong>en cours</strong>' : quand(utc(a.debut))}</p></div></li>`).join('')}</ul>`);
   }
 };
 
@@ -239,7 +235,7 @@ pages.machine = {
 
 pages.alarmes = {
   titre: 'Alarmes',
-  cadre: () => `<div class="entete"><div><h1>Alarmes</h1><p class="note">Les dépassements rapprochés de moins d'une minute sont regroupés en une seule alarme.</p></div>
+  cadre: () => `<div class="entete"><div><h1>Alarmes</h1></div>
     <div class="actions"><label>Période <select id="f-heures">${[[24, '24 heures'], [168, '7 jours'], [720, '30 jours']].map(([v, t]) => `<option value="${v}" ${v === filtre.heures ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <label>Gravité <select id="f-niveau"><option value="">Toutes</option>${['critique', 'attention', 'prediction'].map(n => `<option value="${n}" ${n === filtre.niveau ? 'selected' : ''}>${NIVEAUX[n].nom}</option>`).join('')}</select></label></div></div>
     <section class="panneau"><div id="a-liste"><p class="vide">Chargement…</p></div></section>`,
@@ -253,7 +249,7 @@ pages.alarmes = {
 pages.seuils = {
   titre: 'Seuils',
   fixe: true,
-  cadre: () => `<div class="entete"><div><h1>Seuils d'alarme</h1><p class="note">Ces seuils s'appliquent à toutes les machines, dans les secondes qui suivent l'enregistrement. Ils doivent être validés par le responsable technique du site, selon la documentation du constructeur.</p></div></div>
+  cadre: () => `<div class="entete"><div><h1>Seuils d'alarme</h1><p class="note">Valables pour toutes les machines. À faire valider par le responsable technique.</p></div></div>
     <form id="form-seuils" class="panneau seuils"><div class="defile"><table><thead><tr><th>Grandeur</th><th>Déclenchement</th><th class="num">Attention</th><th class="num">Critique</th><th>Unité</th></tr></thead><tbody>${regles.map(r => { const c = CAPTEURS[r.type_capteur]; return c ? `
       <tr><td><strong>${c.nom}</strong></td><td>${c.basse ? 'Au-dessous du seuil' : 'Au-dessus du seuil'}</td>${[['seuil_prevention', 'attention'], ['seuil_critique', 'critique']].map(([k, l]) => `<td class="num"><input type="number" step="0.1" min="0" max="1000" required name="${r.id}:${k}" value="${r[k]}" aria-label="${c.nom}, seuil ${l}" ${admin() ? '' : 'disabled'}></td>`).join('')}<td>${c.unite}</td></tr>` : ''; }).join('')}</tbody></table></div>
       <header><p class="erreur" role="alert" id="erreur-seuils"></p>${admin() ? '<div class="actions"><button type="reset">Annuler les modifications</button><button class="principal">Enregistrer les seuils</button></div>' : '<p class="note">Seul un administrateur peut modifier les seuils.</p>'}</header></form>`
@@ -261,7 +257,7 @@ pages.seuils = {
 
 pages.machines = {
   titre: 'Machines',
-  cadre: () => `<div class="entete"><div><h1>Machines et capteurs</h1><p class="note">Une machine ajoutée ici apparaît aussitôt sur la page d'accueil.</p></div>${admin() ? '<button class="principal" type="button" data-ajout>Ajouter une machine</button>' : ''}</div>
+  cadre: () => `<div class="entete"><div><h1>Machines et capteurs</h1></div>${admin() ? '<button class="principal" type="button" data-ajout>Ajouter une machine</button>' : ''}</div>
     <section class="panneau" id="liste-machines"></section>`,
   afficher() {
     const ids = [...new Set(capteurs.map(c => c.machine_id))];
@@ -272,7 +268,7 @@ pages.machines = {
 
 pages.services = {
   titre: 'Services',
-  cadre: '<div class="entete"><div><h1>Services</h1><p class="note">Composants qui collectent et analysent les mesures. Arrêter la collecte ou l\'analyse suspend les alarmes.</p></div></div><section class="panneau" id="s-liste"><p class="vide">Chargement…</p></section>',
+  cadre: '<div class="entete"><div><h1>Services</h1><p class="note">Arrêter la collecte ou l\'analyse suspend les alarmes.</p></div></div><section class="panneau" id="s-liste"><p class="vide">Chargement…</p></section>',
   async afficher() {
     const liste = await api('/api/pipelines');
     poser($('#s-liste'), `<div class="defile"><table><thead><tr><th>Service</th><th>Rôle</th><th>État</th>${admin() ? '<th></th>' : ''}</tr></thead><tbody>${liste.map(p => {

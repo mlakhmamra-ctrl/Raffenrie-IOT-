@@ -17,11 +17,9 @@
     <img class="paysage" src="raffinerie.svg" alt="">
     <p class="marque"><img src="favicon.svg" alt="" width="32" height="32"> Surveillance de raffinerie</p>
     <p class="promesse">Voir venir la panne, avant l'arrêt.</p>
-    <p class="promesse-detail">L'état de chaque machine, les alarmes et les pannes annoncées à l'avance, sur un seul écran.</p>
   </div>
   <form id="form-connexion" class="connexion-boite">
     <h1>Bienvenue</h1>
-    <p class="note">Connectez-vous pour suivre vos machines.</p>
     <label>Utilisateur <input name="username" autocomplete="username" required maxlength="50"></label>
     <label>Mot de passe <input name="password" type="password" autocomplete="current-password" required maxlength="255"></label>
     <p id="erreur-connexion" class="erreur" role="alert"></p>
@@ -42,7 +40,7 @@
   </aside>
   <div class="corps">
     <header class="barre">
-      <p id="simulation" class="simulation" hidden><strong>Démonstration</strong> Données simulées : des jours d'usure défilent en quelques minutes.</p>
+      <p id="simulation" class="simulation" hidden><strong>Démonstration</strong> Données simulées, temps accéléré</p>
       <div class="barre-droite">
         <span id="liaison" class="liaison" role="status"></span>
         <span id="compte" class="compte"></span>
