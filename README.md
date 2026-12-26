@@ -68,7 +68,12 @@ un lot interrompu pendant son écriture peut être enregistré deux fois.
 
 ## Interface
 
-L'écran reste neutre tant que tout va bien : la couleur est réservée aux alarmes, toujours
+L'usine est représentée en 3D (WebGL) et suit les mesures : la vibration des pompes et la rougeur
+du moteur viennent des capteurs, les anneaux au sol donnent l'état. L'amplitude des vibrations est
+exagérée pour être visible, et le décor est illustratif : ce n'est pas le plan d'un site réel. Sans
+WebGL, une photo remplace la 3D et toutes les fonctions restent disponibles.
+
+Pas de couleur d'alarme tant que tout va bien : la couleur est réservée aux alarmes, toujours
 doublée d'une forme et d'un texte. Les dépassements successifs sont regroupés en une alarme avec
 un début, une durée et une valeur extrême. Les coupures de mesures apparaissent comme telles.
 

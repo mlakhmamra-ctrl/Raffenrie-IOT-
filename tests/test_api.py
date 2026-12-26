@@ -152,7 +152,7 @@ def test_parametres_de_consultation(client, cur):
 def test_interface_autonome(client):
     """Aucune ressource externe : l'interface doit fonctionner sur un site sans Internet."""
     dossier = Path(main.__file__).parent / "static"
-    for nom in ("index.html", "app.css", "app.js"):
+    for nom in ("index.html", "app.css", "app.js", "scene.js"):
         assert "://" not in (dossier / nom).read_text(encoding="utf-8")
     r = client.get("/")
     assert r.status_code == 200 and "default-src 'self'" in r.headers["Content-Security-Policy"]

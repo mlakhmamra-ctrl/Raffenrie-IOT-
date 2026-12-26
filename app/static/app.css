@@ -22,7 +22,13 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { background: #07131f; }
-body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: linear-gradient(90deg, rgb(5 18 34 / .62), rgb(5 18 34 / .12) 75%), linear-gradient(180deg, rgb(5 18 34 / .15), rgb(5 18 34 / .5)), url(usine.webp) 60% 50% / cover; }
+.sans-3d body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: linear-gradient(90deg, rgb(5 18 34 / .62), rgb(5 18 34 / .12) 75%), linear-gradient(180deg, rgb(5 18 34 / .15), rgb(5 18 34 / .5)), url(usine.webp) 60% 50% / cover; }
+#usine { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; }
+.sans-3d #usine, .sans-3d .etiquette { display: none; }
+/* Voile : léger là où l'usine est le sujet, dense là où on lit des tableaux. */
+body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg, rgb(5 18 34 / .82), transparent 110px), linear-gradient(90deg, rgb(5 18 34 / .8) 224px, transparent 62%), linear-gradient(0deg, rgb(5 18 34 / .55), transparent 40%); }
+[data-vue="alarmes"] body::after, [data-vue="seuils"] body::after, [data-vue="machines"] body::after, [data-vue="services"] body::after { background: rgb(5 18 34 / .5); }
+.sans-3d body::after { display: none; }
 body { margin: 0; color: var(--encre); font: 500 15px/1.5 Manrope, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 30px; font-weight: 800; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
@@ -89,7 +95,17 @@ main > * { min-width: 0; }
 .defile { overflow-x: auto; }
 
 /* Accueil */
-.hero { display: grid; align-content: end; justify-items: start; min-height: 230px; padding: 24px 0 8px; }
+.hero { position: relative; display: grid; align-content: start; justify-items: start; min-height: max(340px, calc(100vh - 244px)); padding: 24px 0 8px; }
+.sans-3d .hero { min-height: 230px; align-content: end; }
+#etiquettes, #m-etiquettes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.etiquette { position: absolute; top: 0; left: 0; visibility: hidden; display: flex; align-items: center; gap: 8px; margin: -46px 0 0 14px; padding: 7px 13px; border-radius: 10px; font-size: 15px; font-weight: 800; white-space: nowrap; text-decoration: none; text-shadow: none; box-shadow: 0 0 0 1px currentColor, 0 8px 24px rgb(0 0 0 / .45); pointer-events: auto; }
+.etiquette::after { content: ""; position: absolute; left: -14px; bottom: -14px; width: 20px; height: 1.5px; background: currentColor; transform: rotate(-45deg); transform-origin: 0 50%; }
+.etiquette.placee { visibility: visible; }
+.etiquette.normal { color: #d9f6fb; background: rgb(9 36 54 / .85); }
+.etiquette svg { width: 12px; height: 12px; }
+.entete.scene { position: relative; align-items: flex-start; align-content: space-between; min-height: max(360px, 58vh); }
+.entete.scene > .segment { align-self: flex-end; }
+.sans-3d .entete.scene { min-height: 0; }
 .hero h1 { margin-top: 8px; max-width: 17ch; font-size: clamp(32px, 4vw, 54px); text-shadow: 0 2px 18px rgb(0 0 0 / .5); }
 .bouton { display: inline-flex; align-items: center; margin-top: 18px; border-color: transparent; background: #fff; color: #0a2342; text-decoration: none; }
 .bouton:hover { background: #dcecf3; }
@@ -211,7 +227,10 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
   .compte { display: none; }
   main { padding: 14px 16px 28px; gap: 20px; }
   h1 { font-size: 25px; }
-  .hero { min-height: 190px; }
+  .hero { min-height: 62vh; }
+  .entete.scene { min-height: 56vh; }
+  body::after { background: linear-gradient(180deg, rgb(5 18 34 / .8), transparent 45%), linear-gradient(0deg, rgb(5 18 34 / .5), transparent 40%); }
+  .hero .etiquette.normal, .hero .etiquette.muet { display: none; }
   .indicateurs > div { padding: 14px; }
   .indicateurs .chiffre { font-size: 21px; }
   th, td { padding-inline: 14px; }
