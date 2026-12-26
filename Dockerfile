@@ -1,13 +1,9 @@
+# Image commune au simulateur et au bridge
 FROM python:3.11-slim
-
+ENV PYTHONUNBUFFERED=1
 WORKDIR /app
-
-# Installation des dépendances
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
-# Copie des scripts
-COPY mqtt_to_kafka.py .
-COPY simulateur_capteurs.py .
-
-# Par défaut, on ne lance rien, on précisera dans le docker-compose
+COPY common/physique.py simulateur/simulateur.py bridge/bridge.py ./
+RUN useradd --system appuser
+USER appuser

@@ -1,176 +1,185 @@
-from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, from_json, window, avg, expr, to_timestamp, first
-from pyspark.sql.types import StructType, StringType, FloatType
-from pyspark.ml import PipelineModel
+"""Streaming : Kafka -> mesures, erreurs, alertes par seuils, prédictions IA et KPI."""
+import logging
 import os
+import time
+from contextlib import closing
 
-# 1. Définir le schéma
-schema = StructType() \
-    .add("machine_id", StringType()) \
-    .add("valeur", FloatType()) \
-    .add("timestamp", StringType()) \
-    .add("type_capteur", StringType())
+import psycopg2
+import requests
+from psycopg2.extras import execute_values
+from pyspark.ml import PipelineModel
+from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
+from pyspark.sql.types import IntegerType
 
-# 2. Démarrer Spark
-spark = SparkSession.builder \
-    .appName("raffinerie-iot") \
-    .master("local[*]") \
-    .config("spark.hadoop.fs.s3a.access.key", os.getenv("MINIO_ROOT_USER")) \
-    .config("spark.hadoop.fs.s3a.secret.key", os.getenv("MINIO_ROOT_PASSWORD")) \
-    .config("spark.hadoop.fs.s3a.endpoint", "http://minio:9000") \
-    .config("spark.hadoop.fs.s3a.path.style.access", "true") \
-    .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem") \
-    .getOrCreate()
-
-# Configuration DB via variables d'environnement
-DB_HOST = os.getenv("DB_HOST", "timescaledb")
-DB_DB = os.getenv("DB_NAME", "iotdb")
-DB_USER = os.getenv("DB_USER", "admin")
-DB_PASS = os.getenv("DB_PASS")
-DB_URL = f"jdbc:postgresql://{DB_HOST}:5432/{DB_DB}"
-
-# CHARGEMENT DU MODÈLE IA
-MODEL_PATH = "/app/data/models/rf_model"
-try:
-    ml_model = PipelineModel.load(MODEL_PATH)
-    if ml_model:
-        # Ajustement du seuil de détection : on passe de 0.5 à 0.1 (via setThresholds)
-        # [0.9, 0.1] signifie que si la probabilité d'anomalie > 10%, on déclenche l'alerte.
-        ml_model.stages[-1].setThresholds([0.9, 0.1])
-        print(">>> MODÈLE IA CHARGÉ ET SEUIL AJUSTÉ À 0.1")
-except Exception as e:
-    print(f">>> ATTENTION : Erreur chargement modèle IA ({e})")
-    ml_model = None
-
-spark.conf.set("spark.sql.shuffle.partitions", "2")
-
-# 3. Lecture Kafka
-df = spark.readStream.format("kafka") \
-    .option("kafka.bootstrap.servers", os.getenv("KAFKA_HOST", "kafka:29092")) \
-    .option("subscribe", "sensor-data") \
-    .option("startingOffsets", "latest") \
-    .option("failOnDataLoss", "false") \
-    .load()
-
-# 4. Décodage avec gestion d'erreurs
-json_df = df.selectExpr("CAST(value AS STRING)") \
-    .select(from_json(col("value"), schema).alias("data"), col("value").alias("raw")) \
-    .select("data.*", "raw") \
-    .withColumn("timestamp", to_timestamp(col("timestamp"), "yyyy-MM-dd'T'HH:mm:ss'Z'"))
-
-filtrees_only = json_df.filter(col("machine_id").isNotNull()).filter(
-    ((col("type_capteur") == "temperature") & (col("valeur").between(30, 200))) |
-    ((col("type_capteur") == "vibration") & (col("valeur").between(0, 10))) |
-    ((col("type_capteur") == "pression") & (col("valeur").between(0, 50)))
+import modeles
+from transformations import (
+    REGLES_DEFAUT,
+    alertes_seuils,
+    decoder,
+    fenetres_ml,
+    kpis,
+    valides,
 )
 
-# 6. Fonctions de sauvegarde
-def process_all(batch_df, batch_id):
-    # Log les malformés (ceux qui n'ont pas de machine_id après parsing)
-    malformed = batch_df.filter(col("machine_id").isNull())
-    if malformed.count() > 0:
-        import psycopg2
-        try:
-            conn = psycopg2.connect(host=DB_HOST, database=DB_DB, user=DB_USER, password=DB_PASS)
-            for row in malformed.collect():
-                cur = conn.cursor()
-                cur.execute("INSERT INTO error_logs (service, error_message, raw_data) VALUES (%s, %s, %s)", 
-                            ("Spark-Streaming", "JSON Malformé ou schéma invalide", row.raw))
-                conn.commit()
-                cur.close()
-            conn.close()
-        except Exception as e:
-            print(f"Erreur logging: {e}")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("py4j").setLevel(logging.WARNING)
+log = logging.getLogger("streaming")
 
-    # Filtrage des données valides pour la suite
-    clean_df = batch_df.filter(col("machine_id").isNotNull()).filter(
-        ((col("type_capteur") == "temperature") & (col("valeur").between(30, 200))) |
-        ((col("type_capteur") == "vibration") & (col("valeur").between(0, 10))) |
-        ((col("type_capteur") == "pression") & (col("valeur").between(0, 50)))
-    ).drop("raw")
+DB = {
+    "host": os.getenv("DB_HOST", "timescaledb"),
+    "dbname": os.getenv("DB_NAME", "iotdb"),
+    "user": os.getenv("DB_USER"),
+    "password": os.getenv("DB_PASS"),
+}
+CHECKPOINTS = os.getenv("CHECKPOINT_DIR", "/data/checkpoints")
+MAX_ERREURS_PAR_LOT = 500
 
-    if clean_df.count() == 0:
-        return
+# pyspark.ml.functions.vector_to_array ferait la même chose mais impose pandas.
+pourcentage = F.udf(lambda v: int(round(float(v[1]) * 100)), IntegerType())
 
-    # Sauvegarde dans mesures_filtrees
-    clean_df.write.format("jdbc") \
-        .option("url", DB_URL) \
-        .option("dbtable", "mesures_filtrees") \
-        .option("user", DB_USER).option("password", DB_PASS) \
-        .option("driver", "org.postgresql.Driver").mode("append").save()
 
-    # Logique des seuils (Alertes simples)
-    import psycopg2
+def ecrire(df, table):
+    (
+        df.write.format("jdbc")
+        .option("url", f"jdbc:postgresql://{DB['host']}:5432/{DB['dbname']}")
+        .option("dbtable", table)
+        .option("user", DB["user"])
+        .option("password", DB["password"])
+        .option("driver", "org.postgresql.Driver")
+        .mode("append")
+        .save()
+    )
+
+
+def lire_regles():
+    """Seuils en base ; valeurs par défaut si elle ne répond pas."""
     try:
-        conn = psycopg2.connect(host=DB_HOST, database=DB_DB, user=DB_USER, password=DB_PASS)
-        cur = conn.cursor()
-        cur.execute("SELECT type_capteur, seuil_critique, seuil_prevention FROM alert_rules")
-        rules = {r[0]: {"crit": r[1], "prev": r[2]} for r in cur.fetchall()}
-        cur.close()
-        conn.close()
-    except:
-        rules = {}
+        with closing(psycopg2.connect(connect_timeout=5, **DB)) as conn, conn.cursor() as cur:
+            cur.execute("SELECT type_capteur, seuil_critique, seuil_prevention FROM alert_rules")
+            lues = {t: {"critique": c, "prevention": p} for t, c, p in cur.fetchall()}
+            return {**REGLES_DEFAUT, **lues}
+    except psycopg2.Error as e:
+        log.error("Lecture des règles impossible, seuils par défaut utilisés : %s", e)
+        return REGLES_DEFAUT
 
-    t_crit = rules.get('temperature', {}).get('crit', 130)
-    v_crit = rules.get('vibration', {}).get('crit', 4.5)
-    p_crit = rules.get('pression', {}).get('crit', 8)
 
-    alerts = clean_df.withColumn("prediction_panne", 
-        expr(f"""CASE 
-             WHEN type_capteur = 'temperature' AND valeur > {t_crit} THEN 'ALERTE : SURCHAUFFE'
-             WHEN type_capteur = 'vibration' AND valeur > {v_crit} THEN 'ALERTE : VIBRATION'
-             WHEN type_capteur = 'pression' AND valeur < {p_crit} THEN 'ALERTE : PRESSION BASSE'
-             ELSE 'OK' END""")) \
-        .filter(col("prediction_panne") != "OK")
+def journaliser_erreurs(decode):
+    lignes = decode.filter("erreur IS NOT NULL").select("erreur", "raw").limit(MAX_ERREURS_PAR_LOT)
+    # PostgreSQL refuse le caractère NUL dans un texte.
+    lignes = [
+        ("spark-streaming", x.erreur, (x.raw or "")[:2000].replace("\x00", ""))
+        for x in lignes.collect()
+    ]
+    if not lignes:
+        return
+    with closing(psycopg2.connect(connect_timeout=5, **DB)) as conn, conn, conn.cursor() as cur:
+        execute_values(
+            cur, "INSERT INTO error_logs (service, error_message, raw_data) VALUES %s", lignes
+        )
+    log.warning("%d message(s) rejeté(s)", len(lignes))
 
-    if alerts.count() > 0:
-        alerts.select("timestamp", "machine_id", "type_capteur", "valeur", "prediction_panne") \
-            .write.format("jdbc").option("url", DB_URL) \
-            .option("dbtable", "predictions_ia").option("user", DB_USER).option("password", DB_PASS) \
-            .option("driver", "org.postgresql.Driver").mode("append").save()
 
-# 7. Inférence IA (Random Forest) regroupée par 5s
-def process_ml(batch_df, batch_id):
-    if ml_model and batch_df.count() > 0:
-        complete_data = batch_df.filter("temperature IS NOT NULL AND pression IS NOT NULL AND vibration IS NOT NULL")
-        
-        if complete_data.count() > 0:
-            predictions = ml_model.transform(complete_data)
-            anomalies = predictions.filter(col("prediction") == 1)
-            
-            if anomalies.count() > 0:
-                # Sauvegarde DB
-                anomalies.select(col("window.start").alias("timestamp"), "machine_id", "temperature", "pression", "vibration") \
-                    .withColumn("message", expr("'DÉTECTION IA : Anomalie détectée'")) \
-                    .write.format("jdbc").option("url", DB_URL) \
-                    .option("dbtable", "predictions_ml").option("user", DB_USER).option("password", DB_PASS) \
-                    .option("driver", "org.postgresql.Driver").mode("append").save()
-                
-                # Notification Mail (via API webapp)
-                import requests
-                for row in anomalies.collect():
-                    try:
-                        payload = {
-                            "machine_id": row.machine_id,
-                            "message": "DÉTECTION IA : Comportement anormal détecté par Random Forest",
-                            "severity": "CRITICAL"
-                        }
-                        requests.post("http://webapp:8000/api/notify", json=payload, timeout=2)
-                    except:
-                        pass
+def traiter_mesures(lot, _id):
+    lot.persist()
+    try:
+        journaliser_erreurs(lot)
+        mesures = valides(lot)
+        ecrire(mesures, "mesures_filtrees")
+        ecrire(alertes_seuils(mesures, lire_regles()), "predictions_ia")
+    finally:
+        lot.unpersist()
 
-# 8. Lancement des flux
-# Flux 1 : Mesures, alertes simples et LOGS D'ERREURS (on passe le flux complet)
-query_main = json_df.writeStream.foreachBatch(process_all) \
-    .option("checkpointLocation", "/app/data/checkpoint_main").start()
 
-# Flux 2 : IA avec regroupement 5s (on utilise les données déjà filtrées)
-ml_input = filtrees_only.withWatermark("timestamp", "10 seconds") \
-    .groupBy(window("timestamp", "5 seconds"), "machine_id") \
-    .pivot("type_capteur", ["temperature", "pression", "vibration"]) \
-    .agg(avg("valeur"))
+class Notificateur:
+    """Un e-mail par machine et par période, pas un toutes les cinq secondes."""
 
-query_ml = ml_input.writeStream.foreachBatch(process_ml) \
-    .option("checkpointLocation", "/app/data/checkpoint_ml").start()
+    def __init__(self, delai=300):
+        self.delai, self.derniers = delai, {}
 
-spark.streams.awaitAnyTermination()
+    def envoyer(self, machine_id, message):
+        maintenant = time.monotonic()
+        if maintenant - self.derniers.get(machine_id, float("-inf")) < self.delai:
+            return
+        try:
+            requests.post(
+                os.getenv("NOTIFY_URL", "http://webapp:8000/api/notify"),
+                json={"machine_id": machine_id, "message": message, "severity": "CRITICAL"},
+                headers={"X-Internal-Token": os.getenv("INTERNAL_API_TOKEN", "")},
+                timeout=5,
+            ).raise_for_status()
+            self.derniers[machine_id] = maintenant
+        except requests.RequestException as e:
+            log.error("Notification pour %s non envoyée : %s", machine_id, e)
+
+
+class Predicteur:
+    """Applique le modèle courant et le recharge quand une version est publiée."""
+
+    def __init__(self):
+        self.version, self.modele, self.notificateur = None, None, Notificateur()
+
+    def _actualiser(self):
+        courant = modeles.lire_courant()
+        if courant and courant["version"] != self.version:
+            self.modele = PipelineModel.load(f"file://{modeles.RACINE}/{courant['version']}")
+            self.version = courant["version"]
+            log.info("Modèle %s chargé", self.version)
+
+    def traiter(self, lot, _id):
+        self._actualiser()
+        if self.modele is None:
+            log.warning("Aucun modèle publié : prédiction ignorée")
+            return
+        pannes = (
+            self.modele.transform(lot)
+            .filter("prediction = 1")
+            .withColumn("proba", pourcentage("probability"))
+            .withColumn("message", F.format_string("IA : panne imminente (%d %%)", "proba"))
+            .select("timestamp", "machine_id", "temperature", "pression", "vibration", "message")
+            .persist()
+        )
+        try:
+            ecrire(pannes, "predictions_ml")
+            for ligne in pannes.collect():
+                self.notificateur.envoyer(ligne.machine_id, ligne.message)
+        finally:
+            pannes.unpersist()
+
+
+def main():
+    spark = (
+        SparkSession.builder.appName("raffinerie-streaming")
+        .config("spark.sql.shuffle.partitions", "2")
+        .config("spark.sql.session.timeZone", "UTC")
+        .getOrCreate()
+    )
+    kafka = (
+        spark.readStream.format("kafka")
+        .option("kafka.bootstrap.servers", os.getenv("KAFKA_HOST", "kafka:29092"))
+        .option("subscribe", "sensor-data")
+        .option("startingOffsets", "latest")
+        .option("failOnDataLoss", "false")
+        .load()
+    )
+    decode = decoder(kafka)
+    mesures = valides(decode).withWatermark("timestamp", "10 seconds")
+
+    def lancer(df, nom, fonction, periode):
+        return (
+            df.writeStream.queryName(nom)
+            .foreachBatch(fonction)
+            .trigger(processingTime=periode)
+            .option("checkpointLocation", f"{CHECKPOINTS}/{nom}")
+            .start()
+        )
+
+    lancer(decode, "mesures", traiter_mesures, "2 seconds")
+    lancer(fenetres_ml(mesures), "ia", Predicteur().traiter, "5 seconds")
+    lancer(kpis(mesures), "kpi", lambda lot, _id: ecrire(lot, "kpi_indicateurs"), "30 seconds")
+    # Si un flux échoue, le programme s'arrête et Docker le relance depuis ses checkpoints.
+    spark.streams.awaitAnyTermination()
+
+
+if __name__ == "__main__":
+    main()
