@@ -13,19 +13,19 @@ dist/
 *.egg-info/
 
 # Docker
-.dockerignore
-cloudflared.exe
-cloudflared.out
-cloudflared.err
+cloudflared.*
 tunnel.out
 tunnel.err
 
 # Spark/Data
-spark/data/checkpoint_main/
-spark/data/checkpoint_ml/
-spark/data/models/
+spark/data/
 spark_ivy/
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Divers
+tmp/
+.pytest_cache/
+.ruff_cache/

@@ -1,0 +1,11 @@
+*
+!app
+!bridge
+!common
+!simulateur
+!spark/*.py
+!spark/*.conf
+!spark/*.properties
+!spark/requirements.txt
+!requirements.txt
+**/__pycache__

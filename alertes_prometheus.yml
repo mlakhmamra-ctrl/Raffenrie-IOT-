@@ -1,0 +1,18 @@
+groups:
+  - name: raffinerie
+    rules:
+      - alert: ServiceInjoignable
+        expr: up == 0
+        for: 1m
+        annotations:
+          summary: "{{ $labels.job }} ne répond plus"
+      - alert: AucuneMesure
+        expr: rate(iot_bridge_messages_total[2m]) == 0
+        for: 1m
+        annotations:
+          summary: "Le bridge ne transfère plus de mesures"
+      - alert: ErreursBridge
+        expr: rate(iot_bridge_errors_total[5m]) > 0
+        for: 1m
+        annotations:
+          summary: "Des messages n'atteignent pas Kafka"

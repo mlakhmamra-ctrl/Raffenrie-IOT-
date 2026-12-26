@@ -1,0 +1,17 @@
+line-length = 100
+target-version = "py38"
+src = ["app", "bridge", "common", "simulateur", "spark"]
+extend-exclude = ["venv", "spark/data", "tmp"]
+
+[lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = [
+  "B008",  # Depends(...) en valeur par défaut est l'usage FastAPI
+  "S311",  # hasard non cryptographique : c'est un simulateur
+  "S608",  # noms de tables constants, valeurs toujours paramétrées
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S"]
+"spark/train_model.py" = ["S101"]
+"app/*" = ["S104"]
