@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from kafka.errors import KafkaTimeoutError
+from kafka.future import Future
 
 import bridge
 from physique import DEGRADATION, PANNE, TYPES_PANNE, Machine
@@ -78,16 +79,42 @@ def test_messages_du_simulateur():
     assert set(machines) == {"P-1", "P-2"}
 
 
-def test_bridge_transmet_meme_un_message_malforme():
-    recus = []
+class Client:
+    def __init__(self):
+        self.acquittes, self.deconnexions = [], 0
+
+    def ack(self, mid, qos):
+        self.acquittes.append((mid, qos))
+
+    def disconnect(self):
+        self.deconnexions += 1
+
+
+MESSAGE = SimpleNamespace(topic="sensors/P-1/x", payload=b"{casse", mid=7, qos=1)
+
+
+def test_bridge_acquitte_seulement_apres_confirmation_de_kafka():
+    recus, envoi, client = [], Future(), Client()
 
     class Producteur:
         def send(self, topic, key, value):
             recus.append((topic, key, value))
-            return SimpleNamespace(add_callback=lambda f: None, add_errback=lambda f: None)
+            return envoi
 
-    bridge.transferer(Producteur(), SimpleNamespace(topic="sensors/P-1/x", payload=b"{casse"))
-    assert recus == [("sensor-data", b"P-1", b"{casse")]
+    bridge.transferer(Producteur(), MESSAGE, client)
+    assert recus == [("sensor-data", b"P-1", b"{casse")]  # même malformé, sans modification
+    assert client.acquittes == []
+    envoi.success(None)
+    assert client.acquittes == [(7, 1)] and client.deconnexions == 0
+
+
+def test_bridge_redemande_un_message_refuse_par_kafka():
+    envoi, client = Future(), Client()
+    avant = bridge.ERREURS._value.get()
+    bridge.transferer(SimpleNamespace(send=lambda *_, **__: envoi), MESSAGE, client)
+    envoi.failure(KafkaTimeoutError("expiré"))
+    assert client.acquittes == [] and client.deconnexions == 1
+    assert bridge.ERREURS._value.get() == avant + 1
 
 
 def test_bridge_survit_a_une_erreur_kafka():
@@ -95,6 +122,6 @@ def test_bridge_survit_a_une_erreur_kafka():
         def send(self, *_, **__):
             raise KafkaTimeoutError("plein")
 
-    avant = bridge.ERREURS._value.get()
-    bridge.transferer(Producteur(), SimpleNamespace(topic="sensors/P-1/x", payload=b"{}"))
-    assert bridge.ERREURS._value.get() == avant + 1
+    client = Client()
+    bridge.transferer(Producteur(), MESSAGE, client)
+    assert client.acquittes == [] and client.deconnexions == 1

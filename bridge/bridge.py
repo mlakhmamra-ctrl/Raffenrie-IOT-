@@ -1,5 +1,8 @@
 """Bridge : transfère les messages MQTT vers Kafka sans les modifier.
 
+Un message n'est acquitté auprès de MQTT qu'une fois confirmé par Kafka. Si Kafka
+ou le bridge s'arrête, Mosquitto garde les messages et les renvoie ensuite.
+
 La validation est faite par Spark, qui consigne les messages malformés
 dans `error_logs` ; les filtrer ici les ferait disparaître sans trace.
 """
@@ -26,15 +29,20 @@ def cle_kafka(topic_mqtt: str) -> bytes:
     return (morceaux[1] if len(morceaux) > 1 else topic_mqtt).encode()
 
 
-def _echec(e):
-    ERREURS.inc()
-    log.error("Transfert vers Kafka échoué : %s", e)
+def transferer(producteur, msg, client):
+    def reussi(_):
+        TRANSFERES.inc()
+        client.ack(msg.mid, msg.qos)
 
+    def _echec(e):
+        ERREURS.inc()
+        log.error("Transfert vers Kafka échoué : %s", e)
+        # Mosquitto ne renvoie les messages non acquittés qu'à la reconnexion.
+        client.disconnect()
 
-def transferer(producteur, msg):
     try:
         envoi = producteur.send(TOPIC_KAFKA, key=cle_kafka(msg.topic), value=msg.payload)
-        envoi.add_callback(lambda _: TRANSFERES.inc())
+        envoi.add_callback(reussi)
         envoi.add_errback(_echec)
     except KafkaError as e:
         _echec(e)
@@ -65,13 +73,22 @@ def main():
         log.info("Connecté à MQTT")
         client.subscribe("sensors/#", qos=1)
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+    # Identifiant fixe et session conservée : Mosquitto met en attente pendant une absence.
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2,
+        client_id="raffinerie-bridge",
+        clean_session=False,
+        manual_ack=True,
+    )
     if os.getenv("MQTT_USER"):
         client.username_pw_set(os.environ["MQTT_USER"], os.environ["MQTT_PASSWORD"])
     client.on_connect = on_connect
-    client.on_message = lambda _c, _u, msg: transferer(producteur, msg)
-    client.connect_async(os.getenv("MQTT_HOST", "localhost"), 1883, 60)
-    client.loop_forever(retry_first_connection=True)
+    client.on_message = lambda c, _u, msg: transferer(producteur, msg, c)
+    while True:
+        client.connect_async(os.getenv("MQTT_HOST", "localhost"), 1883, 60)
+        client.loop_forever(retry_first_connection=True)
+        log.warning("Nouvelle tentative dans 5 s")
+        time.sleep(5)
 
 
 if __name__ == "__main__":
