@@ -57,6 +57,9 @@ docker compose up -d --build
    au plus toutes les 5 minutes par machine.
 5. **KPI.** Moyenne et maximum par capteur et par minute, dans `kpi_indicateurs`.
 
+Les mesures brutes de plus de 90 jours sont supprimées automatiquement (`RETENTION_JOURS`, 0 pour
+tout garder). Les alertes, prédictions et KPI sont conservés.
+
 Spark reprend depuis ses checkpoints après un arrêt. La garantie est « au moins une fois » :
 un lot interrompu pendant son écriture peut être enregistré deux fois.
 
