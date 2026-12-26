@@ -5,6 +5,8 @@ import mimetypes
 import os
 import secrets
 import smtplib
+import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from email.message import EmailMessage
@@ -49,6 +51,7 @@ limiteur = LimiteurTentatives()
 @asynccontextmanager
 async def cycle_de_vie(_: FastAPI):
     db.initialiser()
+    threading.Thread(target=surveiller, daemon=True).start()
     yield
 
 
@@ -405,23 +408,79 @@ def notifier(n: Notification, x_internal_token: Optional[str] = Header(None)):
     """Appelé par Spark uniquement, avec le jeton interne partagé."""
     if not _jeton_interne_valide(x_internal_token):
         raise HTTPException(401, "Jeton interne invalide")
-    msg = EmailMessage()
-    msg["Subject"] = f"ALERTE {n.severity} : {n.machine_id}"
-    msg["From"] = "system@raffinerie.example"
-    msg["To"] = os.getenv("ALERT_EMAIL_RECIPIENT", "operator@example.com")
-    msg.set_content(
-        f"Date : {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC\n"
-        f"Machine : {n.machine_id}\nSévérité : {n.severity}\n\n{n.message}\n"
-    )
     try:
-        with smtplib.SMTP(
-            os.getenv("SMTP_SERVER", "mailhog"), int(os.getenv("SMTP_PORT", "1025")), timeout=10
-        ) as smtp:
-            smtp.send_message(msg)
+        envoyer_email(
+            f"ALERTE {n.severity} : {n.machine_id}",
+            f"Machine : {n.machine_id}\nSévérité : {n.severity}\n\n{n.message}",
+        )
     except OSError as e:
         log.error("Envoi SMTP impossible : %s", e)
         raise HTTPException(502, "Envoi de l'e-mail impossible") from None
     return {"status": "sent"}
+
+
+def envoyer_email(sujet: str, texte: str):
+    msg = EmailMessage()
+    msg["Subject"] = sujet
+    msg["From"] = "system@raffinerie.example"
+    msg["To"] = os.getenv("ALERT_EMAIL_RECIPIENT", "operator@example.com")
+    msg.set_content(f"Date : {datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC\n{texte}\n")
+    with smtplib.SMTP(
+        os.getenv("SMTP_SERVER", "mailhog"), int(os.getenv("SMTP_PORT", "1025")), timeout=10
+    ) as smtp:
+        smtp.send_message(msg)
+
+
+# --- Surveillance de la chaîne ---
+class Veilleur:
+    """Un e-mail si plus aucune mesure n'arrive, un autre au retour. Pas de répétition.
+
+    L'absence de mesures révèle toute panne de la chaîne : capteurs, MQTT, Kafka ou Spark.
+    """
+
+    MUET_S, DELAI_S = 60, 180  # le délai laisse à la chaîne le temps de démarrer
+
+    def __init__(self):
+        self.depuis, self.alerte = None, False
+
+    def verifier(self, retard, maintenant):
+        """`retard` : âge en secondes de la dernière mesure, None si inconnu."""
+        if retard is not None and retard <= self.MUET_S:
+            if self.alerte:
+                envoyer_email("RETOUR À LA NORMALE", "Les mesures arrivent de nouveau.")
+            self.depuis, self.alerte = None, False
+            return
+        if self.depuis is None:
+            self.depuis = maintenant
+        if not self.alerte and maintenant - self.depuis >= self.DELAI_S:
+            envoyer_email(
+                "ALERTE CRITICAL : plus aucune mesure",
+                "La surveillance ne reçoit plus de mesures : les pannes ne sont plus détectées.\n"
+                "Vérifier la page Services de l'interface.",
+            )
+            self.alerte = True
+
+
+def age_derniere_mesure():
+    try:
+        with db.curseur() as cur:
+            cur.execute(
+                "SELECT extract(epoch FROM (now() AT TIME ZONE 'utc') - max(timestamp))::float "
+                "AS retard FROM mesures_filtrees"
+            )
+            return cur.fetchone()["retard"]
+    except db.BaseIndisponible:
+        return None
+
+
+def surveiller(periode=15):
+    veilleur = Veilleur()
+    while True:
+        try:
+            veilleur.verifier(age_derniere_mesure(), time.monotonic())
+        except Exception:  # la surveillance ne doit jamais s'arrêter
+            log.exception("Contrôle des mesures échoué, nouvel essai")
+        time.sleep(periode)
 
 
 # Type absent de l'image Python allégée.
