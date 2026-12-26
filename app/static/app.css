@@ -3,29 +3,33 @@
 /* Le rouge, l'orange et le violet sont réservés aux alarmes, toujours doublés d'une forme et d'un texte. */
 :root {
   color-scheme: light;
-  --fond: #f3f6fa; --surface: #fff; --relief: #f4f7fa; --trait: #e3e9ef; --trait-fort: #8797a6;
+  --fond: #f3f6fa; --surface: #fff; --carte: rgb(255 255 255 / .95); --relief: #f4f7fa; --trait: #e3e9ef; --trait-fort: #8797a6;
   --encre: #0f2438; --encre-2: #52667a; --accent: #0b7285; --accent-encre: #fff; --accent-fond: #e2f3f5;
   --critique: #b9271d; --critique-fond: #fdeae8; --attention: #8f5200; --attention-fond: #fdf0d9;
   --prediction: #5f3fae; --prediction-fond: #f0ebfb; --normal: #1f6e4a; --normal-fond: #e4f4ec;
   --ombre: 0 1px 2px rgb(15 36 56 / .05), 0 8px 24px rgb(15 36 56 / .06);
 }
-:root[data-theme="sombre"] {
+/* Le texte posé directement sur la photo garde les couleurs sombres dans les deux thèmes. */
+:root[data-theme="sombre"], .barre, .entete, .hero, .connexion-image, .sur-photo {
   color-scheme: dark;
-  --fond: #091a2a; --surface: #10273b; --relief: #17324a; --trait: #213e57; --trait-fort: #6e8aa2;
-  --encre: #e9f1f7; --encre-2: #a3b8ca; --accent: #5cc8d7; --accent-encre: #06222b; --accent-fond: #143e50;
+  --fond: #091a2a; --surface: #10273b; --carte: rgb(10 27 43 / .8); --relief: #17324a; --trait: #213e57; --trait-fort: #6e8aa2;
+  --encre: #f2f7fb; --encre-2: #b9cbd9; --accent: #5cc8d7; --accent-encre: #06222b; --accent-fond: #143e50;
   --critique: #ff9a90; --critique-fond: #4a2228; --attention: #f6b95a; --attention-fond: #41311b;
   --prediction: #c5b0fa; --prediction-fond: #342c56; --normal: #82d3a8; --normal-fond: #173f3a;
-  --ombre: 0 1px 2px rgb(0 0 0 / .25), 0 8px 24px rgb(0 0 0 / .2);
+  --ombre: inset 0 0 0 1px rgb(255 255 255 / .1), 0 12px 32px rgb(0 0 0 / .35);
+  color: var(--encre);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--fond); color: var(--encre); font: 500 15px/1.5 Manrope, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+html { background: #07131f; }
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: linear-gradient(90deg, rgb(5 18 34 / .62), rgb(5 18 34 / .12) 75%), linear-gradient(180deg, rgb(5 18 34 / .15), rgb(5 18 34 / .5)), url(usine.webp) 60% 50% / cover; }
+body { margin: 0; color: var(--encre); font: 500 15px/1.5 Manrope, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 30px; font-weight: 800; line-height: 1.2; letter-spacing: -.02em; text-wrap: balance; }
 h2 { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
 a { color: var(--accent); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.cote :focus-visible, .ciel :focus-visible { outline-color: #fff; }
+.cote :focus-visible { outline-color: #fff; }
 
 button, input, select { font: inherit; color: inherit; }
 button, .bouton { min-height: 42px; padding: 0 18px; border: 1px solid var(--trait-fort); border-radius: 10px; background: var(--surface); font-weight: 700; cursor: pointer; }
@@ -43,23 +47,16 @@ label { display: grid; gap: 6px; font-weight: 600; }
 .erreur:empty { display: none; }
 .note { color: var(--encre-2); max-width: 70ch; }
 
-/* Ciel de crépuscule : connexion et accueil. Le voile sombre à gauche garantit la lisibilité du texte. */
-.ciel { position: relative; overflow: hidden; color: #fff; background: linear-gradient(180deg, #0a2342 0%, #125a78 55%, #e79a63 88%, #f5bd84 100%); }
-.ciel::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgb(8 29 54 / .9) 0%, rgb(8 29 54 / .72) 32%, transparent 68%); }
-.ciel > * { position: relative; z-index: 1; }
-.ciel > .paysage { position: absolute; z-index: 0; right: 0; bottom: 0; }
 .marque { display: flex; align-items: center; gap: 12px; color: #fff; font-weight: 700; line-height: 1.25; text-decoration: none; }
 
-.connexion { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(400px, 1fr); background: var(--surface); }
+.connexion { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(400px, 1fr); }
 .connexion-image { padding: 40px 48px; }
-.connexion-image.ciel::after { background: linear-gradient(180deg, rgb(8 29 54 / .75), transparent 60%); }
-.connexion-image .paysage { width: 100%; height: 62%; object-fit: cover; object-position: 38% 100%; }
 .promesse { margin-top: 9vh; max-width: 14ch; font-size: clamp(34px, 4vw, 54px); font-weight: 800; line-height: 1.1; letter-spacing: -.03em; }
-.connexion-boite { width: 100%; max-width: 420px; margin: auto; padding: 32px; display: grid; gap: 20px; }
+.connexion-boite { width: calc(100% - 48px); max-width: 420px; margin: auto; padding: 36px; border-radius: 20px; background: var(--carte); box-shadow: var(--ombre); backdrop-filter: blur(14px); display: grid; gap: 20px; }
 .connexion-boite button { min-height: 48px; }
 
 .application { display: grid; grid-template-columns: 224px minmax(0, 1fr); }
-.cote { position: sticky; top: 0; height: 100vh; padding: 24px 14px; background: #0a2342; }
+.cote { position: sticky; top: 0; height: 100vh; padding: 24px 14px; background: rgb(6 20 34 / .72); box-shadow: 1px 0 0 rgb(255 255 255 / .08); backdrop-filter: blur(14px); }
 .cote .marque { padding: 0 10px 28px; }
 .cote nav { display: grid; gap: 4px; }
 .cote nav a { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 12px; border-radius: 10px; color: #b7c8da; font-weight: 600; text-decoration: none; }
@@ -68,6 +65,8 @@ label { display: grid; gap: 6px; font-weight: 600; }
 .compteur { min-width: 22px; margin-left: auto; padding: 0 6px; border-radius: 11px; background: #ffd9d5; color: #8c1610; font-size: 13px; font-weight: 800; text-align: center; }
 
 .barre { display: flex; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 14px 32px 0; }
+.barre, .entete, .sur-photo { text-shadow: 0 0 3px rgb(0 0 0 / .8), 0 1px 10px rgb(0 0 0 / .8); }
+.barre button, .entete button, .etat { text-shadow: none; }
 .barre-droite { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: 14px; }
 .simulation { color: var(--encre-2); font-size: 13.5px; }
 .simulation strong { margin-right: 6px; padding: 3px 9px; border-radius: 6px; background: var(--accent-fond); color: var(--accent); }
@@ -84,18 +83,17 @@ main > * { min-width: 0; }
 #m-etat { margin-top: 10px; }
 #m-etat strong { margin-left: 6px; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.panneau { background: var(--surface); border-radius: 16px; box-shadow: var(--ombre); overflow: hidden; }
+.panneau { backdrop-filter: blur(14px); background: var(--carte); border-radius: 16px; box-shadow: var(--ombre); overflow: hidden; }
 .panneau > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 18px 22px; }
 .vide { padding: 28px 22px; color: var(--encre-2); }
 .defile { overflow-x: auto; }
 
 /* Accueil */
-.hero { min-height: 296px; padding: 34px 36px 76px; border-radius: 20px; }
-.hero .paysage { width: 78%; min-width: 760px; }
-.hero h1 { margin-top: 8px; max-width: 17ch; font-size: clamp(28px, 3vw, 40px); }
+.hero { display: grid; align-content: end; justify-items: start; min-height: 230px; padding: 24px 0 8px; }
+.hero h1 { margin-top: 8px; max-width: 17ch; font-size: clamp(32px, 4vw, 54px); text-shadow: 0 2px 18px rgb(0 0 0 / .5); }
 .bouton { display: inline-flex; align-items: center; margin-top: 18px; border-color: transparent; background: #fff; color: #0a2342; text-decoration: none; }
 .bouton:hover { background: #dcecf3; }
-.indicateurs { position: relative; z-index: 2; margin: -72px 24px 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--surface); border-radius: 16px; box-shadow: var(--ombre); }
+.indicateurs { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); backdrop-filter: blur(14px); background: var(--carte); border-radius: 16px; box-shadow: var(--ombre); }
 .indicateurs > div { padding: 18px 22px; }
 .indicateurs > div + div { border-left: 1px solid var(--trait); }
 .indicateurs dt { color: var(--encre-2); font-size: 13.5px; font-weight: 600; }
@@ -106,7 +104,7 @@ main > * { min-width: 0; }
 .accueil h2 { margin-bottom: 14px; }
 .accueil .panneau h2 { margin: 0; }
 .cartes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 18px; }
-.carte { position: relative; display: grid; grid-template-rows: auto 1fr auto; gap: 14px; padding: 20px; background: var(--surface); border-radius: 16px; box-shadow: var(--ombre); transition: transform .15s; }
+.carte { position: relative; display: grid; grid-template-rows: auto 1fr auto; gap: 14px; padding: 20px; backdrop-filter: blur(14px); background: var(--carte); border-radius: 16px; box-shadow: var(--ombre); transition: transform .15s; }
 .carte:hover { transform: translateY(-2px); }
 .carte.alerte-critique { outline: 2px solid var(--critique); }
 .carte.alerte-attention { outline: 2px solid var(--attention); }
@@ -198,12 +196,11 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
 }
 @media (max-width: 860px) {
   .connexion { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  .connexion-image { padding: 24px 24px 130px; }
-  .connexion-image .paysage { height: 130px; }
+  .connexion-image { padding: 24px; }
   .promesse { margin-top: 24px; font-size: 32px; }
-  .connexion-boite { margin: 0 auto; padding: 28px 24px; }
+  .connexion-boite { margin: 0 auto auto; padding: 28px 24px; }
   .application { grid-template-columns: minmax(0, 1fr); padding-bottom: 72px; }
-  .cote { position: fixed; z-index: 5; top: auto; bottom: 0; left: 0; right: 0; height: auto; padding: 6px max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
+  .cote { position: fixed; z-index: 5; background: #081b2c; top: auto; bottom: 0; left: 0; right: 0; height: auto; padding: 6px max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
   .cote .marque { display: none; }
   .cote nav { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .cote nav a { position: relative; flex-direction: column; justify-content: center; gap: 2px; min-height: 54px; padding: 4px 0; font-size: 12px; }
@@ -214,8 +211,7 @@ legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
   .compte { display: none; }
   main { padding: 14px 16px 28px; gap: 20px; }
   h1 { font-size: 25px; }
-  .hero { min-height: 300px; padding: 24px 22px 120px; }
-  .indicateurs { margin: -96px 10px 0; }
+  .hero { min-height: 190px; }
   .indicateurs > div { padding: 14px; }
   .indicateurs .chiffre { font-size: 21px; }
   th, td { padding-inline: 14px; }

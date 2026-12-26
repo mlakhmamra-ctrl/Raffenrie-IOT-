@@ -183,9 +183,9 @@ function indicateurs(liste) {
 
 pages[''] = {
   titre: 'Accueil',
-  cadre: `<section class="hero ciel"><img class="paysage" src="raffinerie.svg" alt=""><h1 id="resume"></h1><div id="resume-action"></div></section>
+  cadre: `<section class="hero"><h1 id="resume"></h1><div id="resume-action"></div></section>
     <dl class="indicateurs" id="indicateurs"></dl>
-    <div class="accueil"><section><h2>Vos machines</h2><div class="cartes" id="parc"></div></section>
+    <div class="accueil"><section><h2 class="sur-photo">Vos machines</h2><div class="cartes" id="parc"></div></section>
     <section class="panneau"><header><h2>Dernières alarmes</h2><a href="#/alarmes">Tout voir</a></header><div id="recentes"></div></section></div>`,
   async afficher() {
     this.dessiner();
@@ -493,7 +493,7 @@ function appliquerTheme(t) {
   $('#theme').title = t === 'sombre' ? 'Passer au thème clair' : 'Passer au thème sombre';
   $('#theme').setAttribute('aria-label', $('#theme').title);
 }
-appliquerTheme(localStorage.getItem('theme') === 'sombre' ? 'sombre' : 'clair');
+appliquerTheme(localStorage.getItem('theme') === 'clair' ? 'clair' : 'sombre');
 $('#theme').addEventListener('click', () => {
   const t = document.documentElement.dataset.theme === 'sombre' ? 'clair' : 'sombre';
   localStorage.setItem('theme', t);

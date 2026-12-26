@@ -1,6 +1,7 @@
 """API de gestion de la raffinerie : capteurs, règles, alertes et pipelines."""
 import base64
 import logging
+import mimetypes
 import os
 import secrets
 import smtplib
@@ -423,4 +424,6 @@ def notifier(n: Notification, x_internal_token: Optional[str] = Header(None)):
     return {"status": "sent"}
 
 
+# Type absent de l'image Python allégée.
+mimetypes.add_type("image/webp", ".webp")
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")
