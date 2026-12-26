@@ -53,6 +53,15 @@ def initialiser(essais: int = 30):
                 cur.execute(
                     "ALTER TABLE kpi_indicateurs ADD COLUMN IF NOT EXISTS machine_id VARCHAR(50)"
                 )
+                # Recréée à chaque démarrage pour suivre RETENTION_JOURS ; 0 = tout conserver.
+                jours = int(os.getenv("RETENTION_JOURS", "90"))
+                cur.execute("SELECT remove_retention_policy('mesures_filtrees', if_exists => TRUE)")
+                if jours > 0:
+                    cur.execute(
+                        "SELECT add_retention_policy("
+                        "'mesures_filtrees', make_interval(days => %s))",
+                        (jours,),
+                    )
                 cur.execute("SELECT id, password FROM users")
                 for u in cur.fetchall():
                     if not est_hache(u["password"]):

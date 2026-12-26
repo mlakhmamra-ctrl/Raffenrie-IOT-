@@ -197,6 +197,13 @@ def test_base_indisponible(client, monkeypatch):
     assert client.get("/api/health").status_code == 503
 
 
+@pytest.mark.parametrize("jours,attendu", [("30", [(30,)]), ("0", [])])
+def test_duree_de_conservation(cur, monkeypatch, jours, attendu):
+    monkeypatch.setenv("RETENTION_JOURS", jours)
+    db.initialiser()
+    assert [p for s, p in cur.requetes if "add_retention_policy" in s] == attendu
+
+
 def test_initialisation_hache_les_anciens_mots_de_passe(cur, monkeypatch):
     monkeypatch.setenv("APP_ADMIN_USERNAME", "admin")
     monkeypatch.setenv("APP_ADMIN_PASSWORD", "secret-admin")
