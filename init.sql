@@ -88,7 +88,7 @@ CREATE INDEX IF NOT EXISTS idx_mesures_machine ON mesures_filtrees (machine_id, 
 
 -- Insertion des données par défaut
 INSERT INTO alert_rules (type_capteur, seuil_critique, seuil_prevention, message_alerte) VALUES
-('temperature', 130.0, 110.0, 'Surchauffe détectée'),
+('temperature', 95.0, 80.0, 'Surchauffe détectée'),
 ('vibration', 4.5, 3.5, 'Vibration anormale'),
 ('pression', 8.0, 11.0, 'Pression instable')
 ON CONFLICT (type_capteur) DO NOTHING;

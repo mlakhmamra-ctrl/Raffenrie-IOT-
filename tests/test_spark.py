@@ -60,7 +60,7 @@ def test_alertes(spark):
         decoder(
             spark,
             mesure(valeur=50.0),
-            mesure(valeur=120.0),
+            mesure(valeur=85.0),
             mesure(valeur=131.0),
             mesure("vibration", 4.6),
             mesure("pression", 12.0),
@@ -73,7 +73,7 @@ def test_alertes(spark):
         for x in T.alertes_seuils(mesures, T.REGLES_DEFAUT).collect()
     }
     assert obtenu == {
-        ("temperature", 120.0): "PRÉVENTION : SURCHAUFFE",
+        ("temperature", 85.0): "PRÉVENTION : SURCHAUFFE",
         ("temperature", 131.0): "ALERTE : SURCHAUFFE",
         ("vibration", 4.6): "ALERTE : VIBRATION",
         ("pression", 10.0): "PRÉVENTION : PRESSION BASSE",
@@ -81,19 +81,23 @@ def test_alertes(spark):
     }
 
 
-def test_fenetres_ml_ignore_les_fenetres_incompletes(spark):
-    mesures = T.valides(
-        decoder(
-            spark,
-            mesure("temperature", 40.0, 0),
-            mesure("temperature", 60.0, 2),
-            mesure("pression", 12.0, 1),
-            mesure("vibration", 1.0, 1),
-            mesure("temperature", 50.0, 7),
-        )
-    )
-    (ligne,) = T.fenetres_ml(mesures).collect()
-    assert (ligne.temperature, ligne.pression, ligne.vibration) == (50.0, 12.0, 1.0)
+def test_fenetres_ml(spark):
+    """Niveau et tendance exacts ; une machine sans vibration est ignorée."""
+    messages = []
+    for i in range(0, 30, 2):
+        messages += [
+            mesure("temperature", 50.0 + i, i),
+            mesure("pression", 12.0, i),
+            mesure("vibration", 1.5, i),
+            mesure("temperature", 50.0, i, machine="INCOMPLETE"),
+            mesure("pression", 12.0, i, machine="INCOMPLETE"),
+        ]
+    lignes = T.fenetres_ml(T.valides(decoder(spark, *messages))).collect()
+    assert {x.machine_id for x in lignes} == {"P-1"}
+    (x,) = [x for x in lignes if x.timestamp.minute == 0 and x.timestamp.second == 30]
+    assert x.temperature == pytest.approx(64.0)
+    assert x.temperature_tendance == pytest.approx(1.0)
+    assert (x.pression, x.pression_dispersion, x.pression_tendance) == (12.0, 0.0, 0.0)
 
 
 def test_kpis(spark):
@@ -102,40 +106,97 @@ def test_kpis(spark):
     assert obtenu == {"moyenne_temperature": (50.0, "°C"), "maximum_temperature": (60.0, "°C")}
 
 
-def test_generation_reproductible():
+def test_generation():
     assert generer(2, 200) == generer(2, 200)
-    assert {x[4] for x in generer(3, 1000)} == {0, 1}
+    _, verites = generer(12, 2500)
+    assert {v["classe"] for v in verites} == {0, 1, 2, 3}
+    assert all(v["delai"] is None or v["delai"] <= 120 for v in verites if v["classe"])
 
 
-def test_modele_compare_aux_seuils(spark):
-    _, m = entrainer(spark, nb_machines=20, cycles=800)
-    assert m["modele"]["f1"] > 0.8
-    critiques, prevention = m["reference_seuils_critiques"], m["reference_seuils_prevention"]
-    assert m["modele"]["rappel_avant_panne"] > critiques["rappel_avant_panne"]
-    # Face aux seuils de prévention, le gain porte sur les fausses alertes, pas sur le rappel.
-    assert m["modele"]["precision"] > prevention["precision"]
+@pytest.fixture(scope="session")
+def entraine(spark):
+    return entrainer(spark, nb_machines=16, cycles=2000)
 
 
-def test_prediction_de_bout_en_bout(spark, tmp_path, monkeypatch):
-    """Publie un modèle, le recharge et vérifie l'alerte produite sur une machine en panne."""
+def test_modele_compare_aux_seuils(entraine):
+    m = entraine[1]
+    modele, prevention = m["modele"], m["reference_seuils_prevention"]
+    assert modele["f1"] > prevention["f1"]
+    assert modele["fausses_alertes"] < prevention["fausses_alertes"]
+    assert modele["pannes_annoncees_60s_avant"] >= 0.8 * modele["pannes"]
+    assert m["diagnostic_exact"] > 0.9
+
+
+@pytest.fixture
+def predicteur(spark, entraine, tmp_path, monkeypatch):
+    """Predicteur branché sur un modèle publié ; écritures et envois sont capturés."""
     monkeypatch.setattr(modeles, "RACINE", str(tmp_path))
     monkeypatch.setattr(modeles.lire_courant, "__defaults__", (str(tmp_path),))
-    modele, _ = entrainer(spark, nb_machines=10, cycles=600)
-    modele.write().save(f"file://{tmp_path}/v1")
-    modeles.publier("v1", {}, tmp_path)
+    entraine[0].write().save(f"file://{tmp_path}/v1")
+    modeles.publier("v1", {"donnees": "simulées"}, T.FEATURES, tmp_path)
+    p = traitement_kpi.Predicteur(traitement_kpi.Notificateur())
+    p.ecrits, p.notifies = [], []
+    monkeypatch.setattr(traitement_kpi, "ecrire", lambda df, t: p.ecrits.extend(df.collect()))
+    monkeypatch.setattr(p.notificateur, "envoyer", lambda m, _: p.notifies.append(m))
+    return p
 
-    ecrits, notifies = [], []
-    monkeypatch.setattr(traitement_kpi, "ecrire", lambda df, t: ecrits.extend(df.collect()))
-    predicteur = traitement_kpi.Predicteur()
-    monkeypatch.setattr(predicteur.notificateur, "envoyer", lambda m, _: notifies.append(m))
-    lot = spark.createDataFrame(
-        [("t", "OK", 50.0, 12.5, 1.5), ("t", "KO", 138.0, 6.0, 5.5)],
-        "timestamp string, machine_id string, "
-        "temperature double, pression double, vibration double",
-    )
-    predicteur.traiter(lot, 0)
-    assert [x.machine_id for x in ecrits] == notifies == ["KO"]
-    assert ecrits[0].message.startswith("IA : panne imminente (")
+
+def lot_ml(spark):
+    # machine, puis (niveau, dispersion, tendance) de température, pression et vibration
+    lignes = [
+        ("t", "OK", 50.0, 0.3, 0.0, 12.7, 0.1, 0.0, 1.5, 0.1, 0.0),
+        ("t", "PALIER", 95.0, 4.0, 0.3, 12.7, 0.1, 0.0, 6.4, 0.2, 0.01),
+        ("t", "FUITE", 54.0, 0.3, 0.0, 6.2, 0.2, 0.0, 1.9, 0.1, 0.0),
+    ]
+    return spark.createDataFrame(lignes, ["timestamp", "machine_id", *T.FEATURES])
+
+
+def test_prediction_et_diagnostic(spark, predicteur):
+    predicteur.traiter(lot_ml(spark), 0)
+    messages = {x.machine_id: x.message for x in predicteur.ecrits}
+    assert set(messages) == set(predicteur.notifies) == {"PALIER", "FUITE"}
+    assert messages["PALIER"].startswith("IA : usure de palier probable")
+    assert messages["FUITE"].startswith("IA : fuite probable")
+
+
+def test_flux_demarre_avant_le_modele(spark, entraine, tmp_path, monkeypatch):
+    """Régression : les lots ignorés faute de modèle tuaient le flux à l'arrivée du modèle."""
+    monkeypatch.setattr(modeles, "RACINE", str(tmp_path))
+    monkeypatch.setattr(modeles.lire_courant, "__defaults__", (str(tmp_path),))
+    source = tmp_path / "source"
+    source.mkdir()
+    predicteur = traitement_kpi.Predicteur(traitement_kpi.Notificateur())
+    monkeypatch.setattr(traitement_kpi, "ecrire", lambda df, _: df.collect())
+    monkeypatch.setattr(predicteur.notificateur, "envoyer", lambda *_: None)
+    for lot in range(3):
+        if lot == 2:
+            entraine[0].write().save(f"file://{tmp_path}/v1")
+            modeles.publier("v1", {"donnees": "simulées"}, T.FEATURES, tmp_path)
+        lignes = [mesure(t, 5.0, s) for t in T.CAPTEURS for s in range(lot * 15, lot * 15 + 15, 2)]
+        (source / f"{lot}.txt").write_text("\n".join(lignes), encoding="utf-8")
+        flux = T.valides(T.decoder(spark.readStream.text(str(source))))
+        requete = (
+            T.fenetres_ml(flux.withWatermark("timestamp", "10 seconds"))
+            .writeStream.foreachBatch(predicteur.traiter)
+            .option("checkpointLocation", str(tmp_path / "checkpoint"))
+            .trigger(availableNow=True)
+            .start()
+        )
+        requete.awaitTermination(60)
+        assert requete.exception() is None
+    assert predicteur.modele is not None
+
+
+def test_modele_simule_desactive_sur_capteurs_reels(spark, predicteur, monkeypatch):
+    monkeypatch.setattr(traitement_kpi, "SIMULATION", False)
+    predicteur.traiter(lot_ml(spark), 0)
+    assert predicteur.modele is None and predicteur.ecrits == []
+
+
+def test_modele_d_une_autre_version_ignore(spark, predicteur, tmp_path):
+    modeles.publier("v0", {}, ["temperature"], tmp_path)
+    predicteur.traiter(lot_ml(spark), 0)
+    assert predicteur.modele is None and predicteur.ecrits == []
 
 
 def test_notification_limitee_par_machine(monkeypatch):
@@ -150,12 +211,13 @@ def test_notification_limitee_par_machine(monkeypatch):
     n = traitement_kpi.Notificateur()
     for machine in ("A", "A", "B"):
         n.envoyer(machine, "m")
-    assert [e["machine_id"] for e in envois] == ["A", "B"]
+    n.envoyer("A", "m", source="pression")
+    assert [e["machine_id"] for e in envois] == ["A", "B", "A"]
 
 
 def test_publication(tmp_path):
     assert modeles.lire_courant(tmp_path) is None
-    modeles.publier("v1", {"f1": 0.9}, tmp_path)
-    modeles.publier("v2", {"f1": 0.95}, tmp_path)
+    modeles.publier("v1", {"f1": 0.9}, T.FEATURES, tmp_path)
+    modeles.publier("v2", {"f1": 0.95}, T.FEATURES, tmp_path)
     assert modeles.lire_courant(tmp_path)["version"] == "v2"
     assert not (tmp_path / "courant.json.tmp").exists()

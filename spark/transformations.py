@@ -3,7 +3,9 @@ from functools import reduce
 
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
-from pyspark.sql.types import DoubleType, StringType, StructType
+from pyspark.sql.types import DoubleType, IntegerType, StringType, StructType
+
+from physique import TYPES_PANNE
 
 SCHEMA = (
     StructType()
@@ -15,11 +17,14 @@ SCHEMA = (
 
 # Plages physiquement plausibles : au-delà, c'est le capteur qui est en cause.
 PLAGES_VALIDES = {"temperature": (0, 250), "vibration": (0, 20), "pression": (0, 50)}
-FEATURES = ["temperature", "pression", "vibration"]
-FENETRE = "5 seconds"
+CAPTEURS = ["temperature", "pression", "vibration"]
+FEATURES = [f"{t}{s}" for t in CAPTEURS for s in ("", "_dispersion", "_tendance")]
+FENETRE, PAS = "30 seconds", "5 seconds"
+MESURES_MINIMUM = 5  # par capteur et par fenêtre
+SEUIL_RISQUE = 0.5
 
 REGLES_DEFAUT = {
-    "temperature": {"critique": 130.0, "prevention": 110.0},
+    "temperature": {"critique": 95.0, "prevention": 80.0},
     "vibration": {"critique": 4.5, "prevention": 3.5},
     "pression": {"critique": 8.0, "prevention": 11.0},
 }
@@ -78,13 +83,46 @@ def alertes_seuils(mesures: DataFrame, regles: dict) -> DataFrame:
 
 
 def fenetres_ml(mesures: DataFrame) -> DataFrame:
-    """Une ligne par machine et par fenêtre, avec la moyenne de chaque capteur."""
+    """Résume les 30 dernières secondes de chaque machine, toutes les 5 secondes.
+
+    Niveau, dispersion et tendance par capteur. Utilisée telle quelle par
+    l'entraînement et par le streaming : les deux voient les mêmes grandeurs.
+    """
+    capteurs = [(t, F.when(F.col("type_capteur") == t, F.col("valeur"))) for t in CAPTEURS]
+    secondes = F.col("timestamp").cast("double")
+    agregats = [
+        agregat
+        for t, v in capteurs
+        for agregat in (
+            F.avg(v).alias(t),
+            F.stddev(v).alias(f"{t}_dispersion"),
+            # Pente des moindres carrés, en unité par seconde.
+            (
+                F.covar_pop(v, secondes)
+                / F.var_pop(F.when(v.isNotNull(), secondes))
+            ).alias(f"{t}_tendance"),
+            F.count(v).alias(f"{t}_nb"),
+        )
+    ]
     return (
-        mesures.groupBy(F.window("timestamp", FENETRE), "machine_id")
-        .pivot("type_capteur", FEATURES)
-        .agg(F.avg("valeur"))
+        mesures.groupBy(F.window("timestamp", FENETRE, PAS), "machine_id")
+        .agg(*agregats)
+        .filter(" AND ".join(f"{t}_nb >= {MESURES_MINIMUM}" for t in CAPTEURS))
         .na.drop(subset=FEATURES)
-        .select(F.col("window.start").alias("timestamp"), "machine_id", *FEATURES)
+        .select(F.col("window.end").alias("timestamp"), "machine_id", *FEATURES)
+    )
+
+
+def interpreter(predictions: DataFrame) -> DataFrame:
+    """Ajoute `risque` (0 à 1), `alerte` et `diagnostic` à la sortie du modèle."""
+    # Classe 0 : normal ; classe i : TYPES_PANNE[i - 1].
+    risque = F.udf(lambda v: float(1 - v[0]), DoubleType())
+    classe = F.udf(lambda v: int(max(range(1, len(v)), key=lambda i: v[i])), IntegerType())
+    types = F.array(*[F.lit(t) for t in TYPES_PANNE])
+    return (
+        predictions.withColumn("risque", risque("probability"))
+        .withColumn("alerte", F.col("risque") >= SEUIL_RISQUE)
+        .withColumn("diagnostic", F.element_at(types, classe("probability")))
     )
 
 

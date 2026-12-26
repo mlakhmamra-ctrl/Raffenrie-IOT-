@@ -9,10 +9,11 @@ from datetime import datetime, timezone
 import paho.mqtt.client as mqtt
 import psycopg2
 
-from physique import PERIODE_S, PLAGES, Machine
+from physique import PERIODE_S, Machine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("simulateur")
+CAPTEURS = ("temperature", "pression", "vibration")
 
 
 def lire_capteurs():
@@ -36,7 +37,7 @@ def construire_messages(capteurs, machines, maintenant):
     """Retourne les couples (topic, charge utile) d'un cycle ; met `machines` à jour."""
     par_machine = defaultdict(dict)
     for machine_id, type_capteur, unite in capteurs:
-        if type_capteur in PLAGES:
+        if type_capteur in CAPTEURS:
             par_machine[machine_id][type_capteur] = unite
     for disparue in set(machines) - set(par_machine):
         del machines[disparue]
@@ -47,7 +48,7 @@ def construire_messages(capteurs, machines, maintenant):
         avant = machine.etat
         valeurs = machine.avancer()
         if machine.etat != avant:
-            log.info("%s : %s -> %s", machine_id, avant, machine.etat)
+            log.info("%s : %s -> %s (%s)", machine_id, avant, machine.etat, machine.type_panne)
         for type_capteur, unite in unites.items():
             charge = {
                 "machine_id": machine_id,

@@ -1,4 +1,4 @@
-"""Entraîne le modèle qui annonce une panne avant le franchissement des seuils critiques.
+"""Entraîne le modèle qui annonce une panne et en donne la cause probable.
 
 Les données sont simulées. L'évaluation porte sur des machines absentes de
 l'entraînement et compare le modèle aux seuils fixes. Un modèle insuffisant
@@ -8,134 +8,176 @@ import logging
 import os
 import random
 import sys
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from statistics import median
 
 from pyspark.ml import Pipeline
 from pyspark.ml.classification import RandomForestClassifier
-from pyspark.ml.evaluation import BinaryClassificationEvaluator
 from pyspark.ml.feature import VectorAssembler
 from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
 
 import modeles
-from physique import DEGRADATION, PANNE, PERIODE_S, PLAGES, Machine
-from transformations import FEATURES, REGLES_DEFAUT
+from physique import DEGRADATION, PANNE, PERIODE_S, TYPES_PANNE, Machine
+from transformations import FEATURES, REGLES_DEFAUT, fenetres_ml, interpreter
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("py4j").setLevel(logging.WARNING)
 log = logging.getLogger("entrainement")
 
-HORIZON_S = 30  # on veut être prévenu au moins 30 s avant la panne
-FENETRE_S = 5
+HORIZON_S = 120  # panne en cours ou à venir dans ce délai
+PAS_S = 5
 F1_MINIMUM = 0.80
+ORIGINE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def _depasse(mesure, niveau):
+    return any(
+        mesure[t] < s[niveau] if t == "pression" else mesure[t] > s[niveau]
+        for t, s in REGLES_DEFAUT.items()
+    )
 
 
 def generer(nb_machines, cycles, graine=42):
-    """Lignes (machine, temperature, pression, vibration, label, avant_panne) par fenêtre de 5 s.
-
-    label = 1 si la machine est en panne ou le sera dans moins de HORIZON_S.
-    """
-    lignes = []
+    """Retourne les mesures brutes et, toutes les 5 s, la vérité terrain de chaque machine."""
+    mesures, verites = [], []
     for m in range(nb_machines):
         machine = Machine(random.Random(graine * 100_003 + m))
-        serie = [(machine.avancer(), machine.etat) for _ in range(cycles)]
-        prochaine, delais = None, [None] * cycles
+        serie = [(machine.avancer(), machine.etat, machine.type_panne) for _ in range(cycles)]
+        panne_a = [None] * cycles  # cycle de la prochaine panne
+        prochaine = None
         for i in range(cycles - 1, -1, -1):
             if serie[i][1] == PANNE:
                 prochaine = i
-            delais[i] = None if prochaine is None else (prochaine - i) * PERIODE_S
+            panne_a[i] = prochaine
 
-        fenetres = {}
-        for i in range(cycles):
-            fenetres.setdefault(i * PERIODE_S // FENETRE_S, []).append(i)
-        for indices in fenetres.values():
-            i = indices[-1]
-            etat = serie[i][1]
-            imminente = etat == DEGRADATION and delais[i] is not None and delais[i] <= HORIZON_S
-            moyennes = [sum(serie[j][0][t] for j in indices) / len(indices) for t in FEATURES]
-            lignes.append((m, *moyennes, int(etat == PANNE or imminente), imminente))
-    return lignes
+        for i, (valeurs, _, _) in enumerate(serie):
+            t = ORIGINE + timedelta(seconds=i * PERIODE_S)
+            mesures += [(m, str(m), capteur, v, t) for capteur, v in valeurs.items()]
+
+        for fin in range(PAS_S, cycles * PERIODE_S, PAS_S):
+            i = (fin - 1) // PERIODE_S  # dernière mesure de la fenêtre
+            _, etat, type_panne = serie[i]
+            # Une dégradation en fin de série n'a pas de panne connue : délai indéterminé.
+            delai = (
+                (panne_a[i] - i) * PERIODE_S
+                if etat == DEGRADATION and panne_a[i] is not None
+                else None
+            )
+            positif = etat == PANNE or (delai is not None and delai <= HORIZON_S)
+            recentes = [serie[j][0] for j in range(max(0, i - 2), i + 1)]
+            verites.append(
+                {
+                    "machine": m,
+                    "t": fin,
+                    "classe": TYPES_PANNE.index(type_panne) + 1 if positif else 0,
+                    "etat": etat,
+                    "delai": delai,
+                    "panne": panne_a[i] if etat == DEGRADATION else None,
+                    "critique": any(_depasse(x, "critique") for x in recentes),
+                    "prevention": any(_depasse(x, "prevention") for x in recentes),
+                }
+            )
+    return mesures, verites
 
 
-def mesurer(predictions, colonne):
-    """Précision, rappel et F1, plus le rappel sur les seules fenêtres d'avant-panne."""
-    p, y = F.col(colonne) == 1, F.col("label") == 1
-    r = predictions.agg(
-        F.sum((p & y).cast("int")).alias("vp"),
-        F.sum((p & ~y).cast("int")).alias("fp"),
-        F.sum((~p & y).cast("int")).alias("fn"),
-        F.sum((p & F.col("avant_panne")).cast("int")).alias("anticipees"),
-        F.sum(F.col("avant_panne").cast("int")).alias("a_anticiper"),
-    ).first()
-    precision = r.vp / max(r.vp + r.fp, 1)
-    rappel = r.vp / max(r.vp + r.fn, 1)
+def mesurer(lignes, colonne):
+    """Qualité par fenêtre, puis par panne : c'est la seconde qui parle à un exploitant."""
+    vp = sum(x[colonne] and x["classe"] > 0 for x in lignes)
+    fp = sum(x[colonne] and x["classe"] == 0 for x in lignes)
+    fn = sum(not x[colonne] and x["classe"] > 0 for x in lignes)
+    precision, rappel = vp / max(vp + fp, 1), vp / max(vp + fn, 1)
+
+    premieres, fausses = {}, 0
+    par_machine = defaultdict(list)
+    for x in sorted(lignes, key=lambda x: (x["machine"], x["t"])):
+        par_machine[x["machine"]].append(x)
+    for machine, serie in par_machine.items():
+        precedente, fin_panne = False, float("-inf")
+        for x in serie:
+            if x["etat"] == PANNE:
+                fin_panne = x["t"]
+            if x["panne"] is not None:
+                cle = (machine, x["panne"])
+                premieres.setdefault(cle, None)
+                if x[colonne] and premieres[cle] is None:
+                    premieres[cle] = x["delai"]
+            # Hors dégradation, et machine revenue au calme depuis 2 minutes.
+            calme = x["etat"] not in (DEGRADATION, PANNE) and x["t"] - fin_panne > 120
+            fausses += bool(x[colonne] and calme and not precedente)
+            precedente = x[colonne]
+    preavis = [d for d in premieres.values() if d is not None]
     return {
         "precision": round(precision, 4),
         "rappel": round(rappel, 4),
         "f1": round(2 * precision * rappel / max(precision + rappel, 1e-9), 4),
-        "rappel_avant_panne": round(r.anticipees / max(r.a_anticiper, 1), 4),
+        "pannes": len(premieres),
+        "pannes_annoncees_60s_avant": sum(d >= 60 for d in preavis),
+        "preavis_median_s": median(preavis) if preavis else 0,
+        "fausses_alertes": fausses,
     }
 
 
-def regle_seuils(niveau):
-    """Référence sans IA : 1 dès qu'un seul capteur franchit son seuil."""
-    s = {t: v[niveau] for t, v in REGLES_DEFAUT.items()}
-    return (
-        (F.col("temperature") > s["temperature"])
-        | (F.col("vibration") > s["vibration"])
-        | (F.col("pression") < s["pression"])
-    ).cast("int")
-
-
-def entrainer(spark, nb_machines=60, cycles=1500):
-    donnees = spark.createDataFrame(
-        generer(nb_machines, cycles),
-        "machine int, temperature double, pression double, vibration double, "
-        "label int, avant_panne boolean",
-    ).cache()
+def entrainer(spark, nb_machines=48, cycles=2500):
+    mesures, verites = generer(nb_machines, cycles)
+    brut = spark.createDataFrame(
+        mesures,
+        "machine int, machine_id string, type_capteur string, valeur double, timestamp timestamp",
+    )
+    verite = spark.createDataFrame(
+        [
+            (str(m), ORIGINE + timedelta(seconds=t), m, t, classe)
+            for m, t, classe in ((v["machine"], v["t"], v["classe"]) for v in verites)
+        ],
+        "machine_id string, timestamp timestamp, machine int, t int, label int",
+    )
+    donnees = fenetres_ml(brut).join(verite, ["machine_id", "timestamp"]).cache()
     # Séparation par machine : des fenêtres voisines ne se retrouvent jamais des deux côtés.
-    limite = int(nb_machines * 0.8)
-    apprentissage = donnees.filter(F.col("machine") < limite)
-    test = donnees.filter(F.col("machine") >= limite)
+    limite = int(nb_machines * 0.75)
+    apprentissage = donnees.filter(donnees.machine < limite)
 
     modele = Pipeline(
         stages=[
             VectorAssembler(inputCols=FEATURES, outputCol="features"),
             RandomForestClassifier(
-                labelCol="label", featuresCol="features", numTrees=40, maxDepth=6, seed=42
+                labelCol="label", featuresCol="features", numTrees=50, maxDepth=8, seed=42
             ),
         ]
     ).fit(apprentissage)
 
-    predictions = (
-        modele.transform(test)
-        .withColumn("critique", regle_seuils("critique"))
-        .withColumn("prevention", regle_seuils("prevention"))
-        .cache()
-    )
+    par_cle = {(v["machine"], v["t"]): v for v in verites}
+    lignes = [
+        {**par_cle[(x.machine, x.t)], "alerte": x.alerte, "diagnostic": x.diagnostic}
+        for x in interpreter(modele.transform(donnees.filter(donnees.machine >= limite)))
+        .select("machine", "t", "alerte", "diagnostic")
+        .collect()
+    ]
+    vraies = [x for x in lignes if x["alerte"] and x["classe"] > 0]
+    justes = sum(TYPES_PANNE[x["classe"] - 1] == x["diagnostic"] for x in vraies)
+    poids = modele.stages[-1].featureImportances.toArray()
+    importance = zip(FEATURES, (round(float(x), 3) for x in poids))
     metriques = {
-        "modele": mesurer(predictions, "prediction"),
-        "reference_seuils_critiques": mesurer(predictions, "critique"),
-        "reference_seuils_prevention": mesurer(predictions, "prevention"),
-        "auc_pr": round(
-            BinaryClassificationEvaluator(labelCol="label", metricName="areaUnderPR").evaluate(
-                predictions
-            ),
-            4,
-        ),
-        "importance": dict(
-            zip(FEATURES, [round(float(x), 4) for x in modele.stages[-1].featureImportances])
-        ),
-        "fenetres_apprentissage": apprentissage.count(),
-        "fenetres_test": test.count(),
+        "modele": mesurer(lignes, "alerte"),
+        "reference_seuils_prevention": mesurer(lignes, "prevention"),
+        "reference_seuils_critiques": mesurer(lignes, "critique"),
+        "diagnostic_exact": round(justes / max(len(vraies), 1), 4),
+        "importance": dict(sorted(importance, key=lambda x: -x[1])),
+        "machines_test": nb_machines - limite,
+        "fenetres_test": len(lignes),
         "horizon_s": HORIZON_S,
         "donnees": "simulées",
     }
+    donnees.unpersist()
     return modele, metriques
 
 
 def main():
-    assert set(FEATURES) == set(PLAGES)
-    spark = SparkSession.builder.appName("raffinerie-entrainement").getOrCreate()
+    spark = (
+        SparkSession.builder.appName("raffinerie-entrainement")
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.shuffle.partitions", "4")
+        .getOrCreate()
+    )
     modele, metriques = entrainer(spark)
     log.info("Métriques : %s", metriques)
     if metriques["modele"]["f1"] < F1_MINIMUM:
@@ -144,7 +186,7 @@ def main():
     version = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     os.makedirs(modeles.RACINE, exist_ok=True)
     modele.write().save(f"file://{modeles.RACINE}/{version}")
-    modeles.publier(version, metriques)
+    modeles.publier(version, metriques, FEATURES)
     log.info("Modèle %s publié", version)
     try:
         modeles.archiver_minio(version)
