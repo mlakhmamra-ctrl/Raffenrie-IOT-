@@ -1,5 +1,6 @@
 import base64
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,13 +60,14 @@ ROUTES = [
     ("GET", "/api/pipelines"),
     ("GET", "/api/sensors"),
     ("GET", "/api/rules"),
-    ("GET", "/api/stats"),
+    ("GET", "/api/latest"),
     ("POST", "/api/pipelines/bridge/stop"),
     ("POST", "/api/sensors"),
     ("DELETE", "/api/sensors/P-101"),
     ("PUT", "/api/rules/1"),
     ("POST", "/api/notify"),
     ("GET", "/api/history"),
+    ("GET", "/api/alarms"),
 ]
 CORPS = {
     "/api/sensors": {"machine_id": "P-1", "type_capteur": "pression"},
@@ -136,11 +138,23 @@ def test_unite_imposee_par_le_type(client, cur):
     assert cur.requetes[0][1][2] == "bar"
 
 
-def test_stats_et_historique(client, cur):
+def test_parametres_de_consultation(client, cur):
     connecter(client, "operator")
-    assert client.get("/api/stats?machine_id=P-1").json()["critiques_5min"] == 0
-    assert client.get("/api/history?machine_id=P-1").status_code == 200
-    assert client.get("/api/history?machine_id=P-1&minutes=999").status_code == 422
+    assert client.get("/api/latest").status_code == 200
+    assert client.get("/api/history?machine_id=P-1&minutes=1440").status_code == 200
+    assert cur.requetes[-1][1] == (288, "P-1", 1440)
+    assert client.get("/api/history?machine_id=P-1&minutes=9999").status_code == 422
+    assert client.get("/api/alarms?machine_id=P-1").status_code == 200
+    assert cur.requetes[-1][1] == {"heures": 24, "machine": "P-1"}
+
+
+def test_interface_autonome(client):
+    """Aucune ressource externe : l'interface doit fonctionner sur un site sans Internet."""
+    dossier = Path(main.__file__).parent / "static"
+    for nom in ("index.html", "app.css", "app.js"):
+        assert "://" not in (dossier / nom).read_text(encoding="utf-8")
+    r = client.get("/")
+    assert r.status_code == 200 and "default-src 'self'" in r.headers["Content-Security-Policy"]
 
 
 def test_capteur_en_double(client, cur):
