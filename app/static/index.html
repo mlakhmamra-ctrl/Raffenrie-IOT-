@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Surveillance de raffinerie</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="vendor/manrope.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="app.css">
 <script src="vendor/chart-4.4.4.min.js" defer></script>
 <script src="app.js" defer></script>
@@ -12,9 +13,15 @@
 <body>
 
 <div id="connexion" class="connexion" hidden>
+  <div class="connexion-image ciel">
+    <img class="paysage" src="raffinerie.svg" alt="">
+    <p class="marque"><img src="favicon.svg" alt="" width="32" height="32"> Surveillance de raffinerie</p>
+    <p class="promesse">Voir venir la panne, avant l'arrêt.</p>
+    <p class="promesse-detail">L'état de chaque machine, les alarmes et les pannes annoncées à l'avance, sur un seul écran.</p>
+  </div>
   <form id="form-connexion" class="connexion-boite">
-    <p class="marque"><img src="favicon.svg" alt="" width="28" height="28"> Surveillance de raffinerie</p>
-    <h1>Connexion</h1>
+    <h1>Bienvenue</h1>
+    <p class="note">Connectez-vous pour suivre vos machines.</p>
     <label>Utilisateur <input name="username" autocomplete="username" required maxlength="50"></label>
     <label>Mot de passe <input name="password" type="password" autocomplete="current-password" required maxlength="255"></label>
     <p id="erreur-connexion" class="erreur" role="alert"></p>
@@ -23,24 +30,28 @@
 </div>
 
 <div id="application" class="application" hidden>
-  <header class="barre">
-    <a class="marque" href="#/"><img src="favicon.svg" alt="" width="24" height="24"> Surveillance de raffinerie</a>
+  <aside class="cote">
+    <a class="marque" href="#/"><img src="favicon.svg" alt="" width="32" height="32"> <span>Surveillance<br>de raffinerie</span></a>
     <nav id="menu" aria-label="Navigation principale">
-      <a href="#/">Vue d'ensemble</a>
-      <a href="#/alarmes">Alarmes <span id="nb-alarmes" class="compteur" hidden></span></a>
-      <a href="#/seuils">Seuils</a>
-      <a href="#/machines">Machines</a>
-      <a href="#/services">Services</a>
+      <a href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg><span>Accueil</span></a>
+      <a href="#/alarmes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21.5h4"/></svg><span>Alarmes</span> <span id="nb-alarmes" class="compteur" hidden></span></a>
+      <a href="#/seuils"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg><span>Seuils</span></a>
+      <a href="#/machines"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="12" r="6"/><circle cx="10" cy="12" r="1.8"/><path d="M10 6h10v4h-4M4 20h12"/></svg><span>Machines</span></a>
+      <a href="#/services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v6H4zM4 14h16v6H4zM7.5 8h.1M7.5 17h.1"/></svg><span>Services</span></a>
     </nav>
-    <div class="barre-droite">
-      <span id="liaison" class="liaison" role="status"></span>
-      <button id="theme" class="discret" type="button">Thème sombre</button>
-      <span id="compte" class="compte"></span>
-      <button id="deconnexion" class="discret" type="button">Se déconnecter</button>
-    </div>
-  </header>
-  <p id="simulation" class="simulation" hidden><strong>Démonstration.</strong> Données simulées en temps accéléré : une panne qui mettrait des jours à se développer dure ici quelques minutes.</p>
-  <main id="page" tabindex="-1"></main>
+  </aside>
+  <div class="corps">
+    <header class="barre">
+      <p id="simulation" class="simulation" hidden><strong>Démonstration</strong> Données simulées : des jours d'usure défilent en quelques minutes.</p>
+      <div class="barre-droite">
+        <span id="liaison" class="liaison" role="status"></span>
+        <span id="compte" class="compte"></span>
+        <button id="theme" class="rond" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg></button>
+        <button id="deconnexion" class="rond" type="button" aria-label="Se déconnecter" title="Se déconnecter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M10 12h10M16 8l4 4-4 4"/></svg></button>
+      </div>
+    </header>
+    <main id="page" tabindex="-1"></main>
+  </div>
 </div>
 
 <dialog id="dialogue"></dialog>
