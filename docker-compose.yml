@@ -124,6 +124,25 @@ services:
       timeout: 5s
       retries: 20
 
+  # Une copie de la base par jour, relue après écriture. Restauration : voir DEPLOIEMENT.md.
+  sauvegarde:
+    <<: *commun
+    image: timescale/timescaledb:2.14.2-pg14
+    container_name: sauvegarde
+    user: root
+    entrypoint: ["sh", "/scripts/sauvegarder.sh"]
+    depends_on:
+      webapp: {condition: service_healthy}
+    environment:
+      PGHOST: timescaledb
+      PGDATABASE: ${DB_NAME:-iotdb}
+      PGUSER: ${DB_USER}
+      PGPASSWORD: ${DB_PASS}
+      SAUVEGARDE_JOURS: ${SAUVEGARDE_JOURS:-14}
+    volumes:
+      - ${SAUVEGARDE_DOSSIER:-sauvegardes}:/sauvegardes
+      - ./volumes/sauvegarde:/scripts:ro
+
   # Édition libre : l'image « aistor » refuse toute opération S3 sans licence.
   minio:
     <<: *commun
@@ -255,6 +274,10 @@ services:
       SHARE_PASSWORD: ${SHARE_PASSWORD:-}
       SMTP_SERVER: ${SMTP_SERVER:-mailhog}
       SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURITE: ${SMTP_SECURITE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       ALERT_EMAIL_RECIPIENT: ${ALERT_EMAIL_RECIPIENT:-operator@example.com}
     ports: ["127.0.0.1:8000:8000"]
 
@@ -304,6 +327,7 @@ networks:
     internal: true
 
 volumes:
+  sauvegardes:
   mqtt_data:
   pgdata:
   minio_archive:
