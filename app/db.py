@@ -12,6 +12,48 @@ from security import est_hache, hacher_mot_de_passe
 log = logging.getLogger("raffinerie.db")
 
 
+# Tables ajoutées après la première version : créées au démarrage, sur toute base.
+SCHEMA = """
+ALTER TABLE kpi_indicateurs ADD COLUMN IF NOT EXISTS machine_id VARCHAR(50);
+ALTER TABLE predictions_ml ADD COLUMN IF NOT EXISTS debit FLOAT;
+CREATE TABLE IF NOT EXISTS seuils_machine (
+    machine_id VARCHAR(50) NOT NULL,
+    type_capteur VARCHAR(50) NOT NULL,
+    seuil_critique FLOAT NOT NULL,
+    seuil_prevention FLOAT NOT NULL,
+    PRIMARY KEY (machine_id, type_capteur)
+);
+CREATE TABLE IF NOT EXISTS maintenance (
+    machine_id VARCHAR(50) PRIMARY KEY,
+    par VARCHAR(50) NOT NULL,
+    motif TEXT NOT NULL,
+    depuis TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+);
+CREATE TABLE IF NOT EXISTS acquittements (
+    id SERIAL PRIMARY KEY,
+    machine_id VARCHAR(50) NOT NULL,
+    source VARCHAR(50) NOT NULL,
+    debut TIMESTAMP NOT NULL,
+    par VARCHAR(50) NOT NULL,
+    commentaire TEXT NOT NULL,
+    timestamp TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc')
+);
+CREATE INDEX IF NOT EXISTS idx_acquittements ON acquittements (machine_id, source, debut);
+CREATE TABLE IF NOT EXISTS journal (
+    id SERIAL PRIMARY KEY,
+    timestamp TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    utilisateur VARCHAR(50) NOT NULL,
+    action TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sauvegardes (
+    id SERIAL PRIMARY KEY,
+    timestamp TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'utc'),
+    fichier TEXT NOT NULL,
+    octets BIGINT NOT NULL
+);
+"""
+
+
 class BaseIndisponible(Exception):
     pass
 
@@ -42,6 +84,23 @@ def curseur():
         conn.close()
 
 
+def _ajouter_debit(cur):
+    """Une seule fois, sur une base antérieure au débit."""
+    cur.execute(
+        "INSERT INTO alert_rules (type_capteur, seuil_critique, seuil_prevention, message_alerte) "
+        "SELECT 'debit', 75, 95, 'Débit insuffisant' "
+        "WHERE NOT EXISTS (SELECT 1 FROM alert_rules WHERE type_capteur = 'debit')"
+    )
+    if cur.rowcount and os.getenv("SIMULATION", "1") == "1":
+        # Les machines simulées complètes reçoivent un débitmètre ; les vraies, jamais.
+        cur.execute(
+            "INSERT INTO metadata_sensors (machine_id, type_capteur, unite, description) "
+            "SELECT machine_id, 'debit', 'm³/h', 'Débitmètre' FROM metadata_sensors "
+            "WHERE type_capteur IN ('temperature', 'pression', 'vibration') "
+            "GROUP BY machine_id HAVING count(DISTINCT type_capteur) = 3"
+        )
+
+
 def initialiser(essais: int = 30):
     """Met à niveau une base existante et crée le compte administrateur.
 
@@ -50,9 +109,8 @@ def initialiser(essais: int = 30):
     for essai in range(essais):
         try:
             with curseur() as cur:
-                cur.execute(
-                    "ALTER TABLE kpi_indicateurs ADD COLUMN IF NOT EXISTS machine_id VARCHAR(50)"
-                )
+                cur.execute(SCHEMA)
+                _ajouter_debit(cur)
                 # Recréée à chaque démarrage pour suivre RETENTION_JOURS ; 0 = tout conserver.
                 jours = int(os.getenv("RETENTION_JOURS", "90"))
                 cur.execute("SELECT remove_retention_policy('mesures_filtrees', if_exists => TRUE)")
@@ -72,7 +130,10 @@ def initialiser(essais: int = 30):
                 nom, mdp = os.getenv("APP_ADMIN_USERNAME"), os.getenv("APP_ADMIN_PASSWORD")
                 if nom and mdp:
                     cur.execute(
-                        "INSERT INTO users (username, password, role) VALUES (%s, %s, 'admin') "
+                        # Seulement s'il n'y a aucun administrateur : un compte supprimé
+                        # dans l'interface ne doit pas revenir au redémarrage.
+                        "INSERT INTO users (username, password, role) SELECT %s, %s, 'admin' "
+                        "WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin') "
                         "ON CONFLICT (username) DO NOTHING",
                         (nom, hacher_mot_de_passe(mdp)),
                     )

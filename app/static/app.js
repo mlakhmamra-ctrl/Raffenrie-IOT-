@@ -3,14 +3,16 @@
 const CAPTEURS = {
   temperature: { nom: 'Température', unite: '°C', dec: 1, defaut: [30, 100] },
   pression: { nom: 'Pression', unite: 'bar', dec: 1, defaut: [4, 15], basse: true },
-  vibration: { nom: 'Vibration', unite: 'mm/s', dec: 2, defaut: [0, 6] }
+  vibration: { nom: 'Vibration', unite: 'mm/s', dec: 2, defaut: [0, 6] },
+  debit: { nom: 'Débit', unite: 'm³/h', dec: 0, defaut: [40, 150], basse: true }
 };
 const NIVEAUX = {
   critique: { nom: 'Critique', rang: 0 },
   attention: { nom: 'Attention', rang: 1 },
   prediction: { nom: 'Panne annoncée', rang: 2 },
   muet: { nom: 'Sans données', rang: 3 },
-  normal: { nom: 'Normal', rang: 4 }
+  maintenance: { nom: 'En maintenance', rang: 4 },
+  normal: { nom: 'Normal', rang: 5 }
 };
 // Forme et texte en plus de la couleur : lisible par une personne daltonienne.
 const ICONES = {
@@ -18,6 +20,7 @@ const ICONES = {
   attention: '<path d="M8 1 15 8 8 15 1 8z" fill="currentColor"/>',
   prediction: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="2"/>',
   muet: '<path d="M2 8h12" stroke="currentColor" stroke-width="3"/>',
+  maintenance: '<path d="M5 3v10M11 3v10" stroke="currentColor" stroke-width="3"/>',
   normal: '<path d="m2 8 4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.5"/>'
 };
 const SERVICES = {
@@ -46,7 +49,7 @@ function duree(ms) {
   return `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')} min`;
 }
 
-let utilisateur = null, minuterie = null, regles = [], capteurs = [], mesures = [], alarmes = [];
+let utilisateur = null, minuterie = null, regles = [], capteurs = [], mesures = [], alarmes = [], reglages = { seuils: [], maintenance: [] };
 let filtre = { heures: 24, niveau: '' }, periode = 10, graphiques = {}, passage = 0, tendances = { date: 0, points: [] };
 const admin = () => utilisateur?.role === 'admin';
 
@@ -79,9 +82,11 @@ function poser(el, html) {
 }
 
 /* ---------- États ---------- */
-const regle = type => regles.find(r => r.type_capteur === type);
+// Les seuils propres à la machine passent avant les seuils généraux.
+const regle = (type, id) => reglages.seuils.find(s => s.type_capteur === type && s.machine_id === id) ?? regles.find(r => r.type_capteur === type);
+const arret = id => reglages.maintenance.find(m => m.machine_id === id);
 function niveauMesure(m) {
-  const r = regle(m.type_capteur);
+  const r = regle(m.type_capteur, m.machine_id);
   if (!r) return 'normal';
   const depasse = s => CAPTEURS[m.type_capteur].basse ? m.valeur < s : m.valeur > s;
   return depasse(r.seuil_critique) ? 'critique' : depasse(r.seuil_prevention) ? 'attention' : 'normal';
@@ -91,12 +96,12 @@ function etatMachine(id) {
   const prevus = capteurs.filter(c => c.machine_id === id).map(c => c.type_capteur);
   const recentes = mesures.filter(m => m.machine_id === id && Date.now() - utc(m.timestamp) < MUET_MS);
   const valeurs = Object.fromEntries(recentes.map(m => [m.type_capteur, m]));
-  const ia = alarmes.find(a => a.machine_id === id && a.source === 'ia' && a.active);
+  const ia = arret(id) ? undefined : alarmes.find(a => a.machine_id === id && a.source === 'ia' && a.active);
   const muets = prevus.filter(t => !valeurs[t]);
   const niveaux = recentes.map(niveauMesure);
   if (ia) niveaux.push('prediction');
   if (muets.length) niveaux.push('muet');
-  return { id, prevus, valeurs, ia, muets, niveau: pire(niveaux) };
+  return { id, prevus, valeurs, ia, muets, niveau: arret(id) ? 'maintenance' : pire(niveaux) };
 }
 const machines = () => [...new Set([...capteurs, ...mesures].map(x => x.machine_id))]
   .map(etatMachine)
@@ -109,6 +114,7 @@ const description = id => [...new Set(capteurs.filter(c => c.machine_id === id).
 
 // Cause annoncée par le modèle, sinon ce que disent les seuils, puis les capteurs muets.
 function diagnostic(m) {
+  if (arret(m.id)) return `Alarmes suspendues : ${esc(arret(m.id).motif)}`;
   const textes = m.ia ? [libelleAlarme(m.ia)]
     : Object.values(m.valeurs).filter(v => niveauMesure(v) !== 'normal').map(v => libelleAlarme({ source: v.type_capteur }));
   if (m.muets.length) textes.push(`Capteur muet : ${m.muets.map(t => CAPTEURS[t]?.nom.toLowerCase() ?? t).join(', ')}`);
@@ -120,20 +126,22 @@ const libelleAlarme = a => a.source === 'ia' ? majuscule(a.cause || 'panne proba
   : `${CAPTEURS[a.source]?.nom ?? a.source} ${CAPTEURS[a.source]?.basse ? 'basse' : 'élevée'}`;
 const pic = a => a.extreme == null ? '—' : a.source === 'ia' ? `risque ${nombre(a.extreme, 0)} %`
   : `${nombre(a.extreme, CAPTEURS[a.source].dec)} <span class="unite">${CAPTEURS[a.source].unite}</span>`;
+const suivi = a => a.acquittee_par ? `Vu par <strong>${esc(a.acquittee_par)}</strong>, ${quand(utc(a.acquittee_le))}${a.commentaire ? `<br><span class="unite">${esc(a.commentaire)}</span>` : ''}`
+  : a.active ? `<button type="button" data-acquitter="${esc(JSON.stringify({ machine_id: a.machine_id, source: a.source, debut: a.debut }))}">Acquitter</button>` : '<span class="unite">—</span>';
 function tableAlarmes(liste, vide, avecMachine = true) {
   if (!liste.length) return `<p class="vide">${esc(vide)}</p>`;
-  return `<div class="defile"><table><thead><tr><th>Gravité</th>${avecMachine ? '<th>Machine</th>' : ''}<th>Alarme</th><th class="num">Valeur extrême</th><th>Début</th><th>Durée</th></tr></thead><tbody>${liste.map(a => `
+  return `<div class="defile"><table><thead><tr><th>Gravité</th>${avecMachine ? '<th>Machine</th>' : ''}<th>Alarme</th><th class="num">Valeur extrême</th><th>Début</th><th>Durée</th><th>Suivi</th></tr></thead><tbody>${liste.map(a => `
     <tr><td>${badge(a.niveau)}</td>${avecMachine ? `<td>${lien(a.machine_id)}</td>` : ''}<td>${esc(libelleAlarme(a))}</td>
     <td class="num">${pic(a)}</td><td>${quand(utc(a.debut))}</td>
-    <td>${a.active ? '<strong>En cours</strong>' : duree(utc(a.fin) - utc(a.debut))}</td></tr>`).join('')}</tbody></table></div>`;
+    <td>${a.active ? '<strong>En cours</strong>' : duree(utc(a.fin) - utc(a.debut))}</td><td>${suivi(a)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 /* ---------- Vue 3D ---------- */
-// part : position entre le bas de l'échelle et le seuil critique. debit : pression rapportée au seuil d'attention.
+// part : position entre le bas de l'échelle et le seuil critique. rapport : mesure rapportée au seuil d'attention.
 function animerUsine() {
   window.Usine?.maj(machines().map(m => ({ id: m.id, niveau: m.niveau, mesures: Object.fromEntries(Object.entries(m.valeurs).map(([t, v]) => {
-    const r = regle(t), min = CAPTEURS[t].defaut[0];
-    return [t, { niveau: niveauMesure(v), part: r ? Math.max(0, (v.valeur - min) / (r.seuil_critique - min)) : 0, debit: r ? v.valeur / r.seuil_prevention : 1 }];
+    const r = regle(t, m.id), min = CAPTEURS[t].defaut[0];
+    return [t, { niveau: niveauMesure(v), part: r ? Math.max(0, (v.valeur - min) / (r.seuil_critique - min)) : 0, rapport: r ? v.valeur / r.seuil_prevention : 1 }];
   })) })));
 }
 function placerCamera() {
@@ -148,7 +156,7 @@ const pages = {};
 
 // Jauge en arc : l'aiguille est l'arc plein, le liseré extérieur montre les zones d'alarme.
 function jauge(m, t) {
-  const c = CAPTEURS[t], r = regle(t), v = m.valeurs[t], n = v ? niveauMesure(v) : 'muet', min = c.defaut[0];
+  const c = CAPTEURS[t], r = regle(t, m.id), v = m.valeurs[t], n = v ? niveauMesure(v) : 'muet', min = c.defaut[0];
   const max = Math.max(c.defaut[1], r ? r.seuil_critique * 1.1 : 0, r ? r.seuil_prevention * 1.1 : 0);
   const part = x => Math.min(100, Math.max(0, (x - min) / (max - min) * 100));
   const zone = (nom, a, b) => b > a ? `<path class="zone z-${nom}" d="M9.3 73.5A47 47 0 1 1 90.7 73.5" pathLength="100" stroke-dasharray="0 ${a.toFixed(1)} ${(b - a).toFixed(1)} 200"/>` : '';
@@ -210,7 +218,7 @@ pages[''] = {
     if (n === passage) this.dessiner();
   },
   dessiner() {
-    const liste = machines(), anormales = liste.filter(m => m.niveau !== 'normal');
+    const liste = machines(), anormales = liste.filter(m => !['normal', 'maintenance'].includes(m.niveau));
     poser($('#resume'), !liste.length ? 'Ajoutez votre première machine'
       : !anormales.length ? 'Tout fonctionne normalement'
       : `${pluriel(anormales.length, 'machine demande', 'machines demandent')} votre attention`);
@@ -227,7 +235,7 @@ pages[''] = {
 
 pages.machine = {
   titre: 'Machine',
-  cadre: id => `<div class="entete scene"><div id="m-etiquettes"></div><div><p><a href="#/">Retour à l'accueil</a></p><h1>${esc(id)}</h1><p class="note">${esc(description(id))}</p><p id="m-etat"></p></div>
+  cadre: id => `<div class="entete scene"><div id="m-etiquettes"></div><div><p><a href="#/">Retour à l'accueil</a></p><h1>${esc(id)}</h1><p class="note">${esc(description(id))}</p><p id="m-etat"></p><div class="actions" id="m-actions"></div></div>
     <div class="segment" role="group" aria-label="Période affichée">${[[10, '10 min'], [60, '1 h'], [480, '8 h'], [1440, '24 h']].map(([v, t]) => `<button type="button" data-periode="${v}" aria-pressed="${v === periode}">${t}</button>`).join('')}</div></div>
     <div class="courbes">${Object.entries(CAPTEURS).map(([t, c]) => `<section class="panneau courbe" id="c-${t}"><div class="courbe-infos"><h2>${c.nom}</h2><p class="grand"></p><dl></dl></div><div class="courbe-trace"><canvas role="img" aria-label="Évolution : ${c.nom}"></canvas></div></section>`).join('')}</div>
     <section class="panneau"><header><h2>Alarmes des dernières 24 heures</h2></header><div id="m-alarmes"></div></section>`,
@@ -236,17 +244,18 @@ pages.machine = {
   },
   async afficher(id) {
     const n = ++passage, m = etatMachine(id);
-    poser($('#m-etat'), badge(m.niveau) + (m.ia ? ` <strong>${esc(libelleAlarme(m.ia))}</strong>, ${pic(m.ia)}` : ''));
+    poser($('#m-etat'), badge(m.niveau) + (arret(id) ? ` par ${esc(arret(id).par)} depuis ${quand(utc(arret(id).depuis))} : ${esc(arret(id).motif)}` : '') + (m.ia ? ` <strong>${esc(libelleAlarme(m.ia))}</strong>, ${pic(m.ia)}` : ''));
+    poser($('#m-actions'), !admin() ? '' : `<button type="button" data-seuils="${esc(id)}">Seuils de cette machine</button>${arret(id) ? `<button type="button" data-reprendre="${esc(id)}">Remettre en surveillance</button>` : `<button type="button" data-arreter="${esc(id)}">Mettre en maintenance</button>`}`);
     poser($('#m-etiquettes'), Object.values(m.valeurs).map(v => `<span class="etiquette ${niveauMesure(v)}" data-ancre="${esc(id)}:${v.type_capteur}">${icone(niveauMesure(v))}${nombre(v.valeur, CAPTEURS[v.type_capteur].dec)} ${CAPTEURS[v.type_capteur].unite}</span>`).join(''));
     for (const [t, c] of Object.entries(CAPTEURS)) {
-      const r = regle(t), v = m.valeurs[t], signe = c.basse ? '<' : '>';
+      const r = regle(t, id), v = m.valeurs[t], signe = c.basse ? '<' : '>';
       $(`#c-${t}`).hidden = !v && !m.prevus.includes(t);
       poser($(`#c-${t} .grand`), v ? `<span class="v ${niveauMesure(v)}">${nombre(v.valeur, c.dec)}</span> <span class="unite">${c.unite}</span>` : '<span class="unite">Aucune mesure récente</span>');
       poser($(`#c-${t} dl`), r ? `<dt>Attention</dt><dd>${signe} ${nombre(r.seuil_prevention, 1)}</dd><dt>Critique</dt><dd>${signe} ${nombre(r.seuil_critique, 1)}</dd>` : '');
     }
     poser($('#m-alarmes'), tableAlarmes(alarmes.filter(a => a.machine_id === id), 'Aucune alarme sur cette machine.', false));
     const points = await api(`/api/history?machine_id=${encodeURIComponent(id)}&minutes=${periode}`);
-    if (n === passage) for (const t of Object.keys(graphiques)) tracer(graphiques[t], t, points.filter(p => p.type_capteur === t));
+    if (n === passage) for (const t of Object.keys(graphiques)) tracer(graphiques[t], t, id, points.filter(p => p.type_capteur === t));
   }
 };
 
@@ -266,9 +275,9 @@ pages.alarmes = {
 pages.seuils = {
   titre: 'Seuils',
   fixe: true,
-  cadre: () => `<div class="entete"><div><h1>Seuils d'alarme</h1><p class="note">Valables pour toutes les machines. À faire valider par le responsable technique.</p></div></div>
+  cadre: () => `<div class="entete"><div><h1>Seuils d'alarme</h1><p class="note">Valables pour toutes les machines, sauf celles qui ont leurs propres seuils (page de la machine). À faire valider par le responsable technique.</p></div></div>
     <form id="form-seuils" class="panneau seuils"><div class="defile"><table><thead><tr><th>Grandeur</th><th>Déclenchement</th><th class="num">Attention</th><th class="num">Critique</th><th>Unité</th></tr></thead><tbody>${regles.map(r => { const c = CAPTEURS[r.type_capteur]; return c ? `
-      <tr><td><strong>${c.nom}</strong></td><td>${c.basse ? 'Au-dessous du seuil' : 'Au-dessus du seuil'}</td>${[['seuil_prevention', 'attention'], ['seuil_critique', 'critique']].map(([k, l]) => `<td class="num"><input type="number" step="0.1" min="0" max="1000" required name="${r.id}:${k}" value="${r[k]}" aria-label="${c.nom}, seuil ${l}" ${admin() ? '' : 'disabled'}></td>`).join('')}<td>${c.unite}</td></tr>` : ''; }).join('')}</tbody></table></div>
+      <tr><td><strong>${c.nom}</strong></td><td>${c.basse ? 'Au-dessous du seuil' : 'Au-dessus du seuil'}</td>${[['seuil_prevention', 'attention'], ['seuil_critique', 'critique']].map(([k, l]) => `<td class="num"><input type="number" step="0.1" min="0" max="5000" required name="${r.id}:${k}" value="${r[k]}" aria-label="${c.nom}, seuil ${l}" ${admin() ? '' : 'disabled'}></td>`).join('')}<td>${c.unite}</td></tr>` : ''; }).join('')}</tbody></table></div>
       <header><p class="erreur" role="alert" id="erreur-seuils"></p>${admin() ? '<div class="actions"><button type="reset">Annuler les modifications</button><button class="principal">Enregistrer les seuils</button></div>' : '<p class="note">Seul un administrateur peut modifier les seuils.</p>'}</header></form>`
 };
 
@@ -285,13 +294,29 @@ pages.machines = {
 
 pages.services = {
   titre: 'Services',
-  cadre: '<div class="entete"><div><h1>Services</h1><p class="note">Arrêter la collecte ou l\'analyse suspend les alarmes.</p></div></div><section class="panneau" id="s-liste"><p class="vide">Chargement…</p></section>',
+  cadre: '<div class="entete"><div><h1>Services</h1><p class="note">Arrêter la collecte ou l\'analyse suspend les alarmes.</p><p class="note" id="s-sauvegarde"></p></div></div><section class="panneau" id="s-liste"><p class="vide">Chargement…</p></section>',
   async afficher() {
-    const liste = await api('/api/pipelines');
+    const [liste, copie] = await Promise.all([api('/api/pipelines'), api('/api/backups')]);
+    poser($('#s-sauvegarde'), copie ? `Dernière sauvegarde de la base : ${quand(utc(copie.timestamp))} (${nombre(copie.octets / 1e6, 1)} Mo).` : 'Base pas encore sauvegardée.');
     poser($('#s-liste'), `<div class="defile"><table><thead><tr><th>Service</th><th>Rôle</th><th>État</th>${admin() ? '<th></th>' : ''}</tr></thead><tbody>${liste.map(p => {
       const [nom, role] = SERVICES[p.name] ?? [p.name, ''], marche = p.status === 'running', fini = p.name === 'spark-train' && p.status === 'exited' && p.exit_code === 0;
       return `<tr><td><strong>${esc(nom)}</strong></td><td>${esc(role)}</td><td>${badge(marche || fini ? 'normal' : p.status === 'not_found' ? 'muet' : 'attention', fini ? 'Terminé' : ETATS_SERVICE[p.status] ?? p.status)}</td>${admin() ? `<td class="num">${['not_found', 'unavailable'].includes(p.status) ? '' : `<button type="button" data-service="${esc(p.name)}" data-action="${marche ? 'stop' : 'start'}">${marche ? 'Arrêter' : fini ? 'Relancer' : 'Démarrer'}</button>`}</td>` : ''}</tr>`;
     }).join('')}</tbody></table></div>`);
+  }
+};
+
+const ROLES = { admin: 'Administrateur', operator: 'Opérateur' };
+pages.administration = {
+  titre: 'Comptes',
+  cadre: `<div class="entete"><div><h1>Comptes et journal</h1></div><button class="principal" type="button" data-compte>Ajouter un compte</button></div>
+    <section class="panneau"><header><h2>Comptes</h2></header><div id="d-comptes"></div></section>
+    <section class="panneau"><header><h2>Journal des actions</h2></header><div id="d-journal"></div></section>`,
+  async afficher() {
+    const [comptes, journal] = await Promise.all([api('/api/users'), api('/api/journal')]);
+    poser($('#d-comptes'), `<div class="defile"><table><thead><tr><th>Utilisateur</th><th>Rôle</th><th></th></tr></thead><tbody>${comptes.map(c => `
+      <tr><td><strong>${esc(c.username)}</strong></td><td>${esc(ROLES[c.role] ?? c.role)}</td><td class="num">${c.username === utilisateur.username ? '<span class="unite">Votre compte</span>' : `<button type="button" data-modifier="${esc(c.username)}" data-role="${esc(c.role)}">Modifier</button> <button class="danger" type="button" data-retirer="${esc(c.username)}">Supprimer</button>`}</td></tr>`).join('')}</tbody></table></div>`);
+    poser($('#d-journal'), !journal.length ? '<p class="vide">Aucune action enregistrée.</p>' : `<div class="defile"><table><thead><tr><th>Date</th><th>Utilisateur</th><th>Action</th></tr></thead><tbody>${journal.map(j => `
+      <tr><td>${quand(utc(j.timestamp))}</td><td>${esc(j.utilisateur)}</td><td>${esc(j.action)}</td></tr>`).join('')}</tbody></table></div>`);
   }
 };
 
@@ -328,8 +353,8 @@ function creerGraphique(canvas, type) {
     }
   });
 }
-function tracer(g, type, points) {
-  const fin = Date.now(), debut = fin - periode * 60000, r = regle(type);
+function tracer(g, type, id, points) {
+  const fin = Date.now(), debut = fin - periode * 60000, r = regle(type, id);
   const trou = Math.max(20000, periode * 60000 / 300 * 3);
   const donnees = [];
   for (const p of points) {
@@ -347,7 +372,7 @@ function tracer(g, type, points) {
 /* ---------- Navigation et rafraîchissement ---------- */
 function route() {
   const [, nom = '', arg = ''] = location.hash.split('/');
-  return pages[nom] ? [nom, decodeURIComponent(arg)] : ['', ''];
+  return pages[nom] && (nom !== 'administration' || admin()) ? [nom, decodeURIComponent(arg)] : ['', ''];
 }
 function ouvrir(deplacerFocus = true) {
   const [nom, arg] = route(), p = pages[nom];
@@ -377,7 +402,7 @@ function liaison(erreur) {
 }
 async function rafraichir() {
   try {
-    [capteurs, mesures, alarmes, regles] = await Promise.all([api('/api/sensors'), api('/api/latest'), api('/api/alarms'), api('/api/rules')]);
+    [capteurs, mesures, alarmes, regles, reglages] = await Promise.all([api('/api/sensors'), api('/api/latest'), api('/api/alarms'), api('/api/rules'), api('/api/machines')]);
     liaison();
     animerUsine();
     const actives = alarmes.filter(a => a.active).length;
@@ -396,6 +421,7 @@ async function entrer() {
   $('#connexion').hidden = true;
   $('#application').hidden = false;
   $('#simulation').hidden = !utilisateur.simulation;
+  $('#menu-administration').hidden = !admin();
   $('#compte').textContent = `${utilisateur.username} (${admin() ? 'administrateur' : 'opérateur'})`;
   await rafraichir();
   await ouvrir(false);
@@ -452,6 +478,61 @@ function piloter(nom, action) {
     async () => { await api(`/api/pipelines/${nom}/${action}`, 'POST'); annoncer(`${titre} : ${arret ? 'arrêté' : 'démarré'}.`); });
   f.querySelector('.principal').textContent = arret ? 'Arrêter le service' : 'Démarrer le service';
 }
+function acquitter(alarme) {
+  dialogue(`<h2>Acquitter : ${esc(libelleAlarme({ ...alarmes.find(a => a.debut === alarme.debut && a.source === alarme.source && a.machine_id === alarme.machine_id), ...alarme }))}, ${esc(alarme.machine_id)}</h2>
+    <p>Indique à l'équipe que vous vous en occupez et arrête les rappels par e-mail. Si l'alarme devient critique ensuite, elle devra être acquittée de nouveau.</p>
+    <label>Commentaire (facultatif) <input name="commentaire" maxlength="500" placeholder="Ronde demandée" autofocus></label>`,
+  async d => { await api('/api/alarms/ack', 'POST', { ...alarme, commentaire: d.get('commentaire') }); annoncer('Alarme acquittée.'); });
+}
+function mettreEnMaintenance(id) {
+  dialogue(`<h2>Mettre ${esc(id)} en maintenance</h2>
+    <p><strong>Ses alarmes et ses prédictions seront suspendues</strong> jusqu'à la remise en surveillance. Ses mesures restent enregistrées.</p>
+    <label>Motif <input name="motif" required maxlength="500" placeholder="Remplacement du palier" autofocus></label>`,
+  async d => { await api(`/api/machines/${encodeURIComponent(id)}/maintenance`, 'PUT', { motif: d.get('motif') }); annoncer(`${id} est en maintenance.`); });
+}
+function remettreEnSurveillance(id) {
+  dialogue(`<h2>Remettre ${esc(id)} en surveillance</h2><p>Ses alarmes seront de nouveau actives.</p>`,
+    async () => { await api(`/api/machines/${encodeURIComponent(id)}/maintenance`, 'DELETE'); annoncer(`${id} est surveillée.`); });
+}
+function seuilsMachine(id) {
+  const types = Object.keys(CAPTEURS).filter(t => capteurs.some(c => c.machine_id === id && c.type_capteur === t));
+  dialogue(`<h2>Seuils de ${esc(id)}</h2><p class="note">Laissez vides les deux cases d'une grandeur pour suivre les seuils généraux.</p>
+    ${types.map(t => { const c = CAPTEURS[t], s = reglages.seuils.find(x => x.machine_id === id && x.type_capteur === t), g = regle(t);
+      return `<fieldset class="paire"><legend>${c.nom} (${c.unite}), ${c.basse ? 'au-dessous' : 'au-dessus'}</legend>${[['seuil_prevention', 'Attention'], ['seuil_critique', 'Critique']].map(([k, l]) => `<label>${l} <input type="number" step="any" min="0" max="5000" name="${t}:${k}" value="${s ? s[k] : ''}" placeholder="${g ? g[k] : ''}"></label>`).join('')}</fieldset>`; }).join('')}`,
+  async d => {
+    const changements = [];
+    for (const t of types) {
+      const p = d.get(`${t}:seuil_prevention`), k = d.get(`${t}:seuil_critique`), url = `/api/machines/${encodeURIComponent(id)}/seuils/${t}`;
+      const s = reglages.seuils.find(x => x.machine_id === id && x.type_capteur === t);
+      if ((p === '') !== (k === '')) throw new Error(`${CAPTEURS[t].nom} : remplissez les deux seuils, ou aucun.`);
+      if (p === '') { if (s) changements.push([url, 'DELETE']); continue; }
+      if (CAPTEURS[t].basse ? Number(p) < Number(k) : Number(p) > Number(k)) throw new Error(`${CAPTEURS[t].nom} : le seuil d'attention doit être atteint avant le seuil critique.`);
+      if (!s || s.seuil_prevention !== Number(p) || s.seuil_critique !== Number(k)) changements.push([url, 'PUT', { seuil_prevention: Number(p), seuil_critique: Number(k) }]);
+    }
+    for (const c of changements) await api(...c);
+    annoncer(changements.length ? `Seuils de ${id} enregistrés.` : 'Aucune modification à enregistrer.');
+  });
+}
+const champMotDePasse = (nom, texte, requis = true) => `<label>${texte} <input name="${nom}" type="password" autocomplete="new-password" minlength="10" maxlength="255" ${requis ? 'required' : ''}></label>`;
+const champRole = role => `<label>Rôle <select name="role">${Object.entries(ROLES).map(([v, t]) => `<option value="${v}" ${v === role ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+function ajouterCompte() {
+  dialogue(`<h2>Ajouter un compte</h2><label>Utilisateur <input name="username" required maxlength="50" pattern="[A-Za-z0-9._\\-]+" title="Lettres, chiffres, points, tirets" autocomplete="off" autofocus></label>
+    ${champMotDePasse('password', 'Mot de passe (10 caractères minimum)')}${champRole('operator')}`,
+  async d => { await api('/api/users', 'POST', Object.fromEntries(d)); annoncer(`Compte ${d.get('username')} créé.`); });
+}
+function modifierCompte(nom, role) {
+  dialogue(`<h2>Modifier ${esc(nom)}</h2>${champRole(role)}${champMotDePasse('password', 'Nouveau mot de passe (vide : inchangé)', false)}`,
+  async d => { await api(`/api/users/${encodeURIComponent(nom)}`, 'PUT', { ...(d.get('role') !== role && { role: d.get('role') }), ...(d.get('password') && { password: d.get('password') }) }); annoncer(`Compte ${nom} modifié.`); });
+}
+function supprimerCompte(nom) {
+  dialogue(`<h2>Supprimer le compte ${esc(nom)}</h2><p>Cette personne sera déconnectée immédiatement.</p>`,
+    async () => { await api(`/api/users/${encodeURIComponent(nom)}`, 'DELETE'); annoncer(`Compte ${nom} supprimé.`); });
+}
+function changerMotDePasse() {
+  dialogue(`<h2>Changer mon mot de passe</h2><label>Mot de passe actuel <input name="ancien" type="password" autocomplete="current-password" required maxlength="255" autofocus></label>
+    ${champMotDePasse('nouveau', 'Nouveau mot de passe (10 caractères minimum)')}`,
+  async d => { await api('/api/me/password', 'PUT', Object.fromEntries(d)); annoncer('Mot de passe changé.'); });
+}
 async function enregistrerSeuils(f) {
   const erreur = $('#erreur-seuils');
   erreur.textContent = '';
@@ -488,6 +569,13 @@ $('#page').addEventListener('click', e => {
     periode = Number(b.dataset.periode);
     ouvrir(false).then(() => $(`[data-periode="${periode}"]`)?.focus());
   } else if ('ajout' in b.dataset) ajouterMachine();
+  else if (b.dataset.acquitter) acquitter(JSON.parse(b.dataset.acquitter));
+  else if (b.dataset.seuils) seuilsMachine(b.dataset.seuils);
+  else if (b.dataset.arreter) mettreEnMaintenance(b.dataset.arreter);
+  else if (b.dataset.reprendre) remettreEnSurveillance(b.dataset.reprendre);
+  else if ('compte' in b.dataset) ajouterCompte();
+  else if (b.dataset.modifier) modifierCompte(b.dataset.modifier, b.dataset.role);
+  else if (b.dataset.retirer) supprimerCompte(b.dataset.retirer);
   else if (b.dataset.supprimer) supprimerMachine(b.dataset.supprimer);
   else if (b.dataset.service) piloter(b.dataset.service, b.dataset.action);
 });
@@ -509,6 +597,7 @@ $('#form-connexion').addEventListener('submit', async e => {
     await entrer();
   } catch (err) { $('#erreur-connexion').textContent = err.message; }
 });
+$('#compte').addEventListener('click', changerMotDePasse);
 $('#deconnexion').addEventListener('click', async () => { await fetch('/api/logout', { method: 'POST' }); location.reload(); });
 
 function appliquerTheme(t) {
