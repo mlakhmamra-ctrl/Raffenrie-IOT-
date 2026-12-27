@@ -16,8 +16,15 @@ SCHEMA = (
 )
 
 # Plages physiquement plausibles : au-delà, c'est le capteur qui est en cause.
-PLAGES_VALIDES = {"temperature": (0, 250), "vibration": (0, 20), "pression": (0, 50)}
-CAPTEURS = ["temperature", "pression", "vibration"]
+PLAGES_VALIDES = {
+    "temperature": (0, 250),
+    "vibration": (0, 20),
+    "pression": (0, 50),
+    "debit": (0, 5000),
+}
+CAPTEURS = ["temperature", "pression", "vibration", "debit"]
+UNITES = {"temperature": "°C", "pression": "bar", "vibration": "mm/s", "debit": "m³/h"}
+BAS = ("pression", "debit")  # dangereux quand ils sont bas ; les autres, quand ils sont hauts
 
 
 def variables(capteurs):
@@ -33,11 +40,14 @@ REGLES_DEFAUT = {
     "temperature": {"critique": 95.0, "prevention": 80.0},
     "vibration": {"critique": 4.5, "prevention": 3.5},
     "pression": {"critique": 8.0, "prevention": 11.0},
+    "debit": {"critique": 75.0, "prevention": 95.0},
 }
+NIVEAUX = {"critique": "ALERTE", "prevention": "PRÉVENTION"}
 LIBELLES = {
     "temperature": "SURCHAUFFE",
     "vibration": "VIBRATION",
     "pression": "PRESSION BASSE",
+    "debit": "DÉBIT BAS",
 }
 
 
@@ -72,20 +82,38 @@ def valides(decode: DataFrame) -> DataFrame:
     return decode.filter(F.col("erreur").isNull()).drop("raw", "erreur")
 
 
-def alertes_seuils(mesures: DataFrame, regles: dict) -> DataFrame:
-    """Compare chaque mesure aux seuils ; le niveau critique prime sur la prévention."""
-    message = F.lit(None).cast("string")
-    for type_capteur, seuils in regles.items():
-        libelle = LIBELLES.get(type_capteur, type_capteur.upper())
-        for niveau, prefixe in (("prevention", "PRÉVENTION"), ("critique", "ALERTE")):
-            seuil = F.lit(float(seuils[niveau]))
-            depasse = (
-                F.col("valeur") < seuil if type_capteur == "pression" else F.col("valeur") > seuil
-            )
-            message = F.when(
-                (F.col("type_capteur") == type_capteur) & depasse, f"{prefixe} : {libelle}"
-            ).otherwise(message)
-    return mesures.withColumn("prediction_panne", message).filter("prediction_panne IS NOT NULL")
+def alertes_seuils(mesures: DataFrame, regles: dict, particuliers=()) -> DataFrame:
+    """Compare chaque mesure aux seuils ; le niveau critique prime sur la prévention.
+
+    `particuliers` : (machine, capteur, critique, prévention), prioritaires sur `regles`.
+    """
+    type_capteur = F.col("type_capteur")
+
+    def par_type(valeurs):
+        return F.create_map(*[F.lit(x) for paire in valeurs.items() for x in paire])[type_capteur]
+
+    seuils = {n: par_type({t: float(s[n]) for t, s in regles.items()}) for n in NIVEAUX}
+    if particuliers:
+        propres = mesures.sparkSession.createDataFrame(
+            [(m, t, float(c), float(p)) for m, t, c, p in particuliers],
+            "machine_id string, type_capteur string, _critique double, _prevention double",
+        )
+        jointes = mesures.join(F.broadcast(propres), ["machine_id", "type_capteur"], "left")
+        seuils = {n: F.coalesce(F.col(f"_{n}"), s) for n, s in seuils.items()}
+    else:
+        jointes = mesures
+
+    def message(niveau):
+        seuil, valeur = seuils[niveau], F.col("valeur")
+        depasse = F.when(type_capteur.isin(*BAS), valeur < seuil).otherwise(valeur > seuil)
+        return F.when(depasse, F.concat(F.lit(f"{NIVEAUX[niveau]} : "), par_type(LIBELLES)))
+
+    pire = F.coalesce(message("critique"), message("prevention"))
+    return (
+        jointes.withColumn("prediction_panne", pire)
+        .select(*mesures.columns, "prediction_panne")
+        .filter("prediction_panne IS NOT NULL")
+    )
 
 
 def fenetres_ml(mesures: DataFrame, noms=tuple(CAPTEURS)) -> DataFrame:
@@ -134,9 +162,7 @@ def interpreter(predictions: DataFrame) -> DataFrame:
 
 def kpis(mesures: DataFrame) -> DataFrame:
     """Moyenne et maximum par machine, par capteur et par minute."""
-    unite = F.create_map(
-        *[F.lit(x) for x in ("temperature", "°C", "vibration", "mm/s", "pression", "bar")]
-    )
+    unite = F.create_map(*[F.lit(x) for paire in UNITES.items() for x in paire])
     return (
         mesures.groupBy(F.window("timestamp", "1 minute"), "machine_id", "type_capteur")
         .agg(F.avg("valeur").alias("moyenne"), F.max("valeur").alias("maximum"))

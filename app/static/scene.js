@@ -2,7 +2,7 @@
 // débitent selon les capteurs. Sans WebGL, ce fichier ne fait rien et la photo de fond reste.
 import * as T from './vendor/three-0.160.1.module.min.js';
 
-const COULEURS = { normal: 0x5cc8d7, attention: 0xf6b95a, critique: 0xff5f52, prediction: 0xb59bff, muet: 0x7d8fa0 };
+const COULEURS = { normal: 0x5cc8d7, attention: 0xf6b95a, critique: 0xff5f52, prediction: 0xb59bff, muet: 0x7d8fa0, maintenance: 0x7d8fa0 };
 const calme = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const V = (x, y, z) => new T.Vector3(x, y, z);
 let hasard = 7;
@@ -166,7 +166,7 @@ function decor(halo) {
 
 /* ---------- Pompe ---------- */
 const AXE = 1.55;
-const CAPTEURS = { temperature: V(-1.5, 2.75, 0), vibration: V(0.45, 2.15, 0.1), pression: V(1.45, 3.6, 0) };
+const CAPTEURS = { temperature: V(-1.5, 2.75, 0), vibration: V(0.45, 2.15, 0.1), pression: V(1.45, 3.6, 0), debit: V(3.1, 1.95, 0) };
 function pompe(halo) {
   const groupe = new T.Group(), corps = new T.Group(), a = new Atelier(), fixe = new Atelier();
   const peinture = metal(0x2a93a8, 0.32, 0.45), moteur = metal(0x4b7fa6, 0.4, 0.55), acier = metal(0xc3ced6, 0.25, 0.9), sombre = metal(0x33475a, 0.5, 0.6), beton = metal(0x7b8894, 0.9, 0);
@@ -317,7 +317,7 @@ function creer() {
   }
 
   function animer(p, dt) {
-    const { temperature: t, vibration: v, pression: b } = p.etat.mesures, connu = p.etat.niveau !== 'muet' || t || v || b;
+    const { temperature: t, vibration: v, pression: b, debit: d } = p.etat.mesures, flux = d ?? b, connu = p.etat.niveau !== 'muet' || t || v || b;
     // Chaleur : invisible en marche normale, elle monte jusqu'au seuil critique.
     p.chaleur += ((t ? T.MathUtils.clamp((t.part - 0.55) / 0.45, 0, 1) : 0) - p.chaleur) * Math.min(1, dt * 2);
     p.chaud.forEach((m, i) => { m.emissiveIntensity = p.chaleur * (i ? 0.08 : 0.42); });
@@ -326,13 +326,13 @@ function creer() {
       const amplitude = v ? 0.05 * v.part ** 2 : 0;
       p.corps.position.set(Math.sin(temps * 71) * amplitude, Math.sin(temps * 83 + 1) * amplitude, Math.sin(temps * 97 + 2) * amplitude);
       if (connu) p.arbre.rotation.x += dt * 9;
-      if (connu) p.avance = (p.avance + dt * 0.055 * (b ? T.MathUtils.clamp(b.debit, 0.15, 1.2) : 1)) % 1;
+      if (connu) p.avance = (p.avance + dt * 0.055 * (flux ? T.MathUtils.clamp(flux.rapport, 0.15, 1.2) : 1)) % 1;
     }
     const tableau = p.gouttes.geometry.attributes.position, n = tableau.count;
     p.gouttes.visible = Boolean(connu);
     for (let i = 0; i < n; i++) { const q = p.trajet[Math.floor((i / n + p.avance) % 1 * p.trajet.length)], d = i * 2.4; tableau.setXYZ(i, q.x + Math.cos(d) * 0.13, q.y + Math.sin(d * 1.7) * 0.13, q.z + Math.sin(d) * 0.13); }
     tableau.needsUpdate = true;
-    const alerte = p.etat.niveau !== 'normal' && p.etat.niveau !== 'muet', phase = calme ? 0.3 : temps * 0.7 % 1;
+    const alerte = !['normal', 'muet', 'maintenance'].includes(p.etat.niveau), phase = calme ? 0.3 : temps * 0.7 % 1;
     p.anneau.material.opacity = alerte ? 0.95 : 0.55;
     p.onde.visible = alerte;
     p.onde.scale.setScalar(1 + phase * 0.35);

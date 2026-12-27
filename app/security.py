@@ -41,14 +41,19 @@ def _signature(corps: bytes, secret: str) -> str:
     return hmac.new(secret.encode(), corps, hashlib.sha256).hexdigest()
 
 
-def creer_session(username: str, role: str, secret: str, duree: int) -> str:
-    contenu = {"u": username, "r": role, "exp": int(time.time()) + duree}
+def empreinte(hache: str) -> str:
+    """Change avec le mot de passe : les sessions ouvertes avant deviennent invalides."""
+    return hashlib.sha256(hache.encode()).hexdigest()[:16]
+
+
+def creer_session(username: str, version: str, secret: str, duree: int) -> str:
+    contenu = {"u": username, "v": version, "exp": int(time.time()) + duree}
     corps = base64.urlsafe_b64encode(json.dumps(contenu).encode())
     return f"{corps.decode()}.{_signature(corps, secret)}"
 
 
 def lire_session(jeton: str, secret: str):
-    """Retourne {username, role}, ou None si le jeton est invalide ou expiré."""
+    """Retourne {username, version}, ou None si le jeton est invalide ou expiré."""
     try:
         corps, signature = jeton.encode().rsplit(b".", 1)
         if not hmac.compare_digest(signature, _signature(corps, secret).encode()):
@@ -56,7 +61,7 @@ def lire_session(jeton: str, secret: str):
         contenu = json.loads(base64.urlsafe_b64decode(corps))
         if contenu["exp"] < time.time():
             return None
-        return {"username": contenu["u"], "role": contenu["r"]}
+        return {"username": contenu["u"], "version": contenu["v"]}
     except (ValueError, KeyError):
         return None
 

@@ -1,0 +1,5 @@
+noeud;machine;capteur;facteur;decalage
+"ns=2;s=P101.Temperature";P-101;temperature;1;0
+"ns=2;s=P101.Pression_kPa";P-101;pression;0,01;0
+"ns=2;s=P101.Vibration";P-101;vibration;1;0
+"ns=2;s=P101.Debit";P-101;debit;1;0

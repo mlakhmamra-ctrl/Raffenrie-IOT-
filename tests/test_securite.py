@@ -19,7 +19,7 @@ def test_mot_de_passe():
 
 def test_session():
     jeton = creer_session("a", "operator", "s", 60)
-    assert lire_session(jeton, "s") == {"username": "a", "role": "operator"}
+    assert lire_session(jeton, "s") == {"username": "a", "version": "operator"}
     assert lire_session(jeton, "autre") is None
     assert lire_session(creer_session("a", "admin", "s", -1), "s") is None
     corps_admin = creer_session("a", "admin", "x", 60).split(".")[0]

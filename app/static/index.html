@@ -37,6 +37,7 @@
       <a href="#/seuils"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg><span>Seuils</span></a>
       <a href="#/machines"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="12" r="6"/><circle cx="10" cy="12" r="1.8"/><path d="M10 6h10v4h-4M4 20h12"/></svg><span>Machines</span></a>
       <a href="#/services"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v6H4zM4 14h16v6H4zM7.5 8h.1M7.5 17h.1"/></svg><span>Services</span></a>
+      <a href="#/administration" id="menu-administration" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M3 20a6 6 0 0 1 12 0M16 5.5a3 3 0 0 1 0 5.5M18 20a6 6 0 0 0-2.5-5"/></svg><span>Comptes</span></a>
     </nav>
   </aside>
   <div class="corps">
@@ -44,7 +45,7 @@
       <p id="simulation" class="simulation" hidden><strong>Démonstration</strong> Données simulées, temps accéléré</p>
       <div class="barre-droite">
         <span id="liaison" class="liaison" role="status"></span>
-        <span id="compte" class="compte"></span>
+        <button id="compte" class="compte" type="button" title="Changer mon mot de passe"></button>
         <button id="theme" class="rond" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></svg></button>
         <button id="deconnexion" class="rond" type="button" aria-label="Se déconnecter" title="Se déconnecter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M10 12h10M16 8l4 4-4 4"/></svg></button>
       </div>

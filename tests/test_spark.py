@@ -66,6 +66,8 @@ def test_alertes(spark):
             mesure("pression", 12.0),
             mesure("pression", 10.0),
             mesure("pression", 7.0),
+            mesure("debit", 120.0),
+            mesure("debit", 60.0),
         )
     )
     obtenu = {
@@ -78,7 +80,35 @@ def test_alertes(spark):
         ("vibration", 4.6): "ALERTE : VIBRATION",
         ("pression", 10.0): "PRÉVENTION : PRESSION BASSE",
         ("pression", 7.0): "ALERTE : PRESSION BASSE",
+        ("debit", 60.0): "ALERTE : DÉBIT BAS",
     }
+
+
+def test_seuils_propres_a_une_machine(spark):
+    mesures = T.valides(
+        decoder(
+            spark,
+            mesure("debit", 60.0),
+            mesure("debit", 60.0, machine="PETITE"),
+            mesure("debit", 15.0, machine="PETITE", seconde=2),
+            mesure("temperature", 85.0, machine="PETITE"),
+        )
+    )
+    alertes = T.alertes_seuils(mesures, T.REGLES_DEFAUT, [("PETITE", "debit", 20.0, 30.0)])
+    assert alertes.columns == [*mesures.columns, "prediction_panne"]
+    assert {(x.machine_id, x.valeur) for x in alertes.collect()} == {
+        ("P-1", 60.0),
+        ("PETITE", 15.0),
+        ("PETITE", 85.0),  # sans seuil propre, la règle générale s'applique
+    }
+
+
+def test_machine_en_maintenance_ignoree(spark):
+    reglages = traitement_kpi.Reglages()
+    mesures = T.valides(decoder(spark, mesure(), mesure(machine="ARRET")))
+    assert reglages.surveillees(mesures).count() == 2
+    reglages.maintenance = ["ARRET"]
+    assert [x.machine_id for x in reglages.surveillees(mesures).collect()] == ["P-1"]
 
 
 def test_fenetres_ml(spark):
@@ -89,6 +119,7 @@ def test_fenetres_ml(spark):
             mesure("temperature", 50.0 + i, i),
             mesure("pression", 12.0, i),
             mesure("vibration", 1.5, i),
+            mesure("debit", 120.0, i),
             mesure("temperature", 50.0, i, machine="INCOMPLETE"),
             mesure("pression", 12.0, i, machine="INCOMPLETE"),
         ]
@@ -134,7 +165,7 @@ def predicteur(spark, entraine, tmp_path, monkeypatch):
     monkeypatch.setattr(modeles.lire_courant, "__defaults__", (str(tmp_path),))
     entraine[0].write().save(f"file://{tmp_path}/v1")
     modeles.publier("v1", {"donnees": "simulées"}, T.FEATURES, tmp_path)
-    p = traitement_kpi.Predicteur(traitement_kpi.Notificateur())
+    p = traitement_kpi.Predicteur(traitement_kpi.Notificateur(), traitement_kpi.Reglages())
     p.ecrits, p.notifies = [], []
     monkeypatch.setattr(traitement_kpi, "ecrire", lambda df, t: p.ecrits.extend(df.collect()))
     monkeypatch.setattr(p.notificateur, "envoyer", lambda m, _: p.notifies.append(m))
@@ -142,11 +173,11 @@ def predicteur(spark, entraine, tmp_path, monkeypatch):
 
 
 def lot_ml(spark):
-    # machine, puis (niveau, dispersion, tendance) de température, pression et vibration
+    # machine, puis (niveau, dispersion, tendance) de température, pression, vibration, débit
     lignes = [
-        ("t", "OK", 50.0, 0.3, 0.0, 12.7, 0.1, 0.0, 1.5, 0.1, 0.0),
-        ("t", "PALIER", 95.0, 4.0, 0.3, 12.7, 0.1, 0.0, 6.4, 0.2, 0.01),
-        ("t", "FUITE", 54.0, 0.3, 0.0, 6.2, 0.2, 0.0, 1.9, 0.1, 0.0),
+        ("t", "OK", 50.0, 0.3, 0.0, 12.7, 0.1, 0.0, 1.5, 0.1, 0.0, 120.0, 1.0, 0.0),
+        ("t", "PALIER", 95.0, 4.0, 0.3, 12.7, 0.1, 0.0, 6.4, 0.2, 0.01, 116.0, 1.0, 0.0),
+        ("t", "FUITE", 54.0, 0.3, 0.0, 6.2, 0.2, 0.0, 1.9, 0.1, 0.0, 70.0, 1.0, 0.0),
     ]
     return spark.createDataFrame(lignes, ["timestamp", "machine_id", *T.FEATURES])
 
@@ -165,7 +196,9 @@ def test_flux_demarre_avant_le_modele(spark, entraine, tmp_path, monkeypatch):
     monkeypatch.setattr(modeles.lire_courant, "__defaults__", (str(tmp_path),))
     source = tmp_path / "source"
     source.mkdir()
-    predicteur = traitement_kpi.Predicteur(traitement_kpi.Notificateur())
+    predicteur = traitement_kpi.Predicteur(
+        traitement_kpi.Notificateur(), traitement_kpi.Reglages()
+    )
     monkeypatch.setattr(traitement_kpi, "ecrire", lambda df, _: df.collect())
     monkeypatch.setattr(predicteur.notificateur, "envoyer", lambda *_: None)
     for lot in range(3):

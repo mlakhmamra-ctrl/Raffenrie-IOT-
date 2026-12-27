@@ -25,6 +25,10 @@ spark_ivy/
 .DS_Store
 Thumbs.db
 
+# Installation sur site
+sauvegardes/
+opcua.csv
+
 # Divers
 tmp/
 .pytest_cache/

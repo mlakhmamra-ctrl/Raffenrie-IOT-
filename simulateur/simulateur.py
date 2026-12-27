@@ -13,7 +13,7 @@ from physique import PERIODE_S, Machine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("simulateur")
-CAPTEURS = ("temperature", "pression", "vibration")
+CAPTEURS = ("temperature", "pression", "vibration", "debit")
 
 
 def lire_capteurs():

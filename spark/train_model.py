@@ -19,7 +19,7 @@ from pyspark.sql import SparkSession
 
 import modeles
 from physique import DEGRADATION, PANNE, PERIODE_S, TYPES_PANNE, Machine
-from transformations import FEATURES, REGLES_DEFAUT, fenetres_ml, interpreter
+from transformations import BAS, FEATURES, REGLES_DEFAUT, fenetres_ml, interpreter
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("py4j").setLevel(logging.WARNING)
@@ -33,7 +33,7 @@ ORIGINE = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 def _depasse(mesure, niveau):
     return any(
-        mesure[t] < s[niveau] if t == "pression" else mesure[t] > s[niveau]
+        mesure[t] < s[niveau] if t in BAS else mesure[t] > s[niveau]
         for t, s in REGLES_DEFAUT.items()
     )
 
@@ -189,8 +189,8 @@ def main():
     modeles.publier(version, metriques, FEATURES)
     log.info("Modèle %s publié", version)
     try:
-        modeles.archiver_minio(version)
-        log.info("Modèle archivé dans MinIO")
+        if modeles.archiver_minio(version):
+            log.info("Modèle archivé dans MinIO")
     except Exception:  # l'archive est secondaire : le modèle local est déjà actif
         log.exception("Archivage MinIO échoué")
     spark.stop()

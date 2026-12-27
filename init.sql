@@ -1,3 +1,4 @@
+-- Première installation. Les tables ajoutées depuis sont créées par l'API (app/db.py).
 -- Extension TimescaleDB
 CREATE EXTENSION IF NOT EXISTS timescaledb CASCADE;
 
@@ -62,6 +63,7 @@ CREATE TABLE IF NOT EXISTS predictions_ml (
     temperature FLOAT,
     pression FLOAT,
     vibration FLOAT,
+    debit FLOAT,
     message TEXT
 );
 
@@ -90,11 +92,13 @@ CREATE INDEX IF NOT EXISTS idx_mesures_machine ON mesures_filtrees (machine_id, 
 INSERT INTO alert_rules (type_capteur, seuil_critique, seuil_prevention, message_alerte) VALUES
 ('temperature', 95.0, 80.0, 'Surchauffe détectée'),
 ('vibration', 4.5, 3.5, 'Vibration anormale'),
-('pression', 8.0, 11.0, 'Pression instable')
+('pression', 8.0, 11.0, 'Pression instable'),
+('debit', 75.0, 95.0, 'Débit insuffisant')
 ON CONFLICT (type_capteur) DO NOTHING;
 
 INSERT INTO metadata_sensors (machine_id, type_capteur, unite, description) VALUES
 ('P-101', 'temperature', '°C', 'Capteur température Pompe Principale'),
 ('P-101', 'vibration', 'mm/s', 'Accéléromètre Pompe Principale'),
-('P-101', 'pression', 'bar', 'Pressostat Sortie Pompe')
+('P-101', 'pression', 'bar', 'Pressostat Sortie Pompe'),
+('P-101', 'debit', 'm³/h', 'Débitmètre Sortie Pompe')
 ON CONFLICT DO NOTHING;

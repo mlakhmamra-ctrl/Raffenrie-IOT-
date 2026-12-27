@@ -1,6 +1,7 @@
 *
 !app
 !bridge
+!passerelle
 !common
 !simulateur
 !spark/*.py

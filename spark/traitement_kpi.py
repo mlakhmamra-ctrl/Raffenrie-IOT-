@@ -15,6 +15,7 @@ from pyspark.sql import functions as F
 import checkpoints
 import modeles
 from transformations import (
+    CAPTEURS,
     FEATURES,
     REGLES_DEFAUT,
     alertes_seuils,
@@ -54,16 +55,35 @@ def ecrire(df, table):
     )
 
 
-def lire_regles():
-    """Seuils en base ; valeurs par défaut si elle ne répond pas."""
-    try:
-        with closing(psycopg2.connect(connect_timeout=5, **DB)) as conn, conn.cursor() as cur:
-            cur.execute("SELECT type_capteur, seuil_critique, seuil_prevention FROM alert_rules")
-            lues = {t: {"critique": c, "prevention": p} for t, c, p in cur.fetchall()}
-            return {**REGLES_DEFAUT, **lues}
-    except psycopg2.Error as e:
-        log.error("Lecture des règles impossible, seuils par défaut utilisés : %s", e)
-        return REGLES_DEFAUT
+class Reglages:
+    """Seuils et machines en maintenance. Si la base ne répond pas, garde les derniers connus."""
+
+    def __init__(self):
+        self.regles, self.particuliers, self.maintenance = REGLES_DEFAUT, [], []
+
+    def actualiser(self):
+        try:
+            with closing(psycopg2.connect(connect_timeout=5, **DB)) as c, c.cursor() as cur:
+                cur.execute(
+                    "SELECT type_capteur, seuil_critique, seuil_prevention FROM alert_rules"
+                )
+                lues = {t: {"critique": k, "prevention": p} for t, k, p in cur.fetchall()}
+                cur.execute(
+                    "SELECT machine_id, type_capteur, seuil_critique, seuil_prevention "
+                    "FROM seuils_machine"
+                )
+                particuliers = cur.fetchall()
+                cur.execute("SELECT machine_id FROM maintenance")
+                maintenance = [m for (m,) in cur.fetchall()]
+        except psycopg2.Error as e:
+            log.error("Lecture des réglages impossible, derniers connus utilisés : %s", e)
+            return
+        self.regles = {**REGLES_DEFAUT, **lues}
+        self.particuliers, self.maintenance = particuliers, maintenance
+
+    def surveillees(self, df):
+        """Retire les machines en maintenance : leurs mesures restent, pas leurs alarmes."""
+        return df.filter(~F.col("machine_id").isin(self.maintenance)) if self.maintenance else df
 
 
 def journaliser_erreurs(decode):
@@ -90,13 +110,16 @@ def notifier_critiques(alertes, notificateur):
         notificateur.envoyer(x.machine_id, message, source=x.type_capteur)
 
 
-def traiter_mesures(lot, _id, notificateur):
+def traiter_mesures(lot, _id, notificateur, reglages):
     lot.persist()
     try:
         journaliser_erreurs(lot)
         mesures = valides(lot)
         ecrire(mesures, "mesures_filtrees")
-        alertes = alertes_seuils(mesures, lire_regles()).persist()
+        reglages.actualiser()
+        alertes = alertes_seuils(
+            reglages.surveillees(mesures), reglages.regles, reglages.particuliers
+        ).persist()
         ecrire(alertes, "predictions_ia")
         notifier_critiques(alertes, notificateur)
         alertes.unpersist()
@@ -118,7 +141,12 @@ class Notificateur:
         try:
             requests.post(
                 os.getenv("NOTIFY_URL", "http://webapp:8000/api/notify"),
-                json={"machine_id": machine_id, "message": message, "severity": "CRITICAL"},
+                json={
+                    "machine_id": machine_id,
+                    "message": message,
+                    "severity": "CRITICAL",
+                    "source": source,
+                },
                 headers={"X-Internal-Token": os.getenv("INTERNAL_API_TOKEN", "")},
                 timeout=5,
             ).raise_for_status()
@@ -130,8 +158,9 @@ class Notificateur:
 class Predicteur:
     """Applique le modèle courant et le recharge quand une version est publiée."""
 
-    def __init__(self, notificateur):
-        self.version, self.modele, self.notificateur = None, None, notificateur
+    def __init__(self, notificateur, reglages):
+        self.version, self.modele = None, None
+        self.notificateur, self.reglages = notificateur, reglages
 
     def _actualiser(self):
         courant = modeles.lire_courant()
@@ -161,7 +190,7 @@ class Predicteur:
     def _predire(self, lot):
         cause = F.create_map(*[F.lit(x) for paire in CAUSES.items() for x in paire])
         pannes = (
-            interpreter(self.modele.transform(lot))
+            interpreter(self.modele.transform(self.reglages.surveillees(lot)))
             .filter("alerte")
             .withColumn(
                 "message",
@@ -171,7 +200,7 @@ class Predicteur:
                     F.round(F.col("risque") * 100).cast("int"),
                 ),
             )
-            .select("timestamp", "machine_id", "temperature", "pression", "vibration", "message")
+            .select("timestamp", "machine_id", *CAPTEURS, "message")
             .persist()
         )
         try:
@@ -210,10 +239,11 @@ def main():
             .start()
         )
 
-    notificateur = Notificateur()
-    lancer(decode, "mesures", partial(traiter_mesures, notificateur=notificateur), "2 seconds")
-    # « v2 » : un checkpoint est lié à la forme de l'agrégation, qui a changé.
-    lancer(fenetres_ml(mesures), "ia-v2", Predicteur(notificateur).traiter, "5 seconds")
+    notificateur, reglages = Notificateur(), Reglages()
+    traiter = partial(traiter_mesures, notificateur=notificateur, reglages=reglages)
+    lancer(decode, "mesures", traiter, "2 seconds")
+    # « v3 » : un checkpoint est lié à la forme de l'agrégation, qui a changé.
+    lancer(fenetres_ml(mesures), "ia-v3", Predicteur(notificateur, reglages).traiter, "5 seconds")
     lancer(kpis(mesures), "kpi", lambda lot, _id: ecrire(lot, "kpi_indicateurs"), "30 seconds")
     # Si un flux échoue, le programme s'arrête et Docker le relance depuis ses checkpoints.
     spark.streams.awaitAnyTermination()
