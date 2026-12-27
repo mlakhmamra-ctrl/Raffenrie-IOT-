@@ -143,9 +143,11 @@ services:
       - ${SAUVEGARDE_DOSSIER:-sauvegardes}:/sauvegardes
       - ./volumes/sauvegarde:/scripts:ro
 
-  # Édition libre : l'image « aistor » refuse toute opération S3 sans licence.
+  # FACULTATIF (COMPOSE_PROFILES=minio) : seconde copie des modèles. L'édition libre n'est plus
+  # maintenue et son image n'est plus publiée ; ne sert qu'aux postes qui l'ont déjà.
   minio:
     <<: *commun
+    profiles: [minio]
     image: minio/minio:RELEASE.2025-04-22T22-12-26Z
     container_name: raffinerie-minio
     command: server /data --console-address ":9001"
@@ -216,7 +218,7 @@ services:
     restart: "no"
     depends_on:
       spark-worker: {condition: service_started}
-      minio: {condition: service_started}
+      minio: {condition: service_started, required: false}
     environment:
       <<: *minio
       MINIO_ENDPOINT: http://minio:9000

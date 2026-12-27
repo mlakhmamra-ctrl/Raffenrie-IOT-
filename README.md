@@ -24,7 +24,6 @@ flowchart LR
     P --> T[(TimescaleDB)]
     P -->|panne imminente| A[API FastAPI] -->|e-mail| H[MailHog]
     E[Entraînement Spark] -->|modèle actif| P
-    E -->|archive| N[(MinIO)]
     T --> A --> W[Interface web]
     T --> G[Grafana]
     B & C[Cluster Spark] -.métriques.-> R[Prometheus]
@@ -60,7 +59,7 @@ docker compose up -d --build
 | Prometheus | http://localhost:9090 | aucun |
 | PgAdmin | http://localhost:5050 | `PGADMIN_DEFAULT_EMAIL` |
 | Spark | http://localhost:8080 | aucun |
-| MinIO | http://localhost:9003 | `MINIO_ROOT_USER` |
+| MinIO (facultatif) | http://localhost:9003 | `MINIO_ROOT_USER` |
 
 ## Fonctionnement
 
@@ -98,6 +97,9 @@ tout garder). Les alertes, prédictions et KPI sont conservés.
 La garantie est « au moins une fois » : un lot interrompu pendant son écriture peut être
 enregistré deux fois. Au-delà de 100 000 messages en attente (environ 2 heures pour 6 machines),
 Mosquitto abandonne les nouveaux.
+
+MinIO gardait une seconde copie des modèles. Son édition libre n'est plus maintenue et son image
+n'est plus publiée : il n'est démarré qu'avec `COMPOSE_PROFILES=minio`, sur un poste qui l'a déjà.
 
 ## Interface
 

@@ -189,8 +189,8 @@ def main():
     modeles.publier(version, metriques, FEATURES)
     log.info("Modèle %s publié", version)
     try:
-        modeles.archiver_minio(version)
-        log.info("Modèle archivé dans MinIO")
+        if modeles.archiver_minio(version):
+            log.info("Modèle archivé dans MinIO")
     except Exception:  # l'archive est secondaire : le modèle local est déjà actif
         log.exception("Archivage MinIO échoué")
     spark.stop()

@@ -6,6 +6,7 @@ modèle à moitié écrit.
 """
 import json
 import os
+import socket
 
 RACINE = os.getenv("MODEL_DIR", "/data/models")
 BUCKET = "models"
@@ -27,11 +28,16 @@ def publier(version, metriques, features, racine=RACINE):
 
 
 def archiver_minio(version, racine=RACINE):
-    """Copie la version et ses métriques dans MinIO."""
+    """Copie la version et ses métriques dans MinIO, s'il est installé. Retourne vrai si fait."""
     from minio import Minio
 
+    adresse = os.getenv("MINIO_ENDPOINT", "http://minio:9000").split("://")[-1]
+    try:
+        socket.getaddrinfo(adresse.split(":")[0], None)
+    except socket.gaierror:
+        return False
     client = Minio(
-        os.getenv("MINIO_ENDPOINT", "http://minio:9000").split("://")[-1],
+        adresse,
         access_key=os.environ["MINIO_ROOT_USER"],
         secret_key=os.environ["MINIO_ROOT_PASSWORD"],
         secure=False,
@@ -43,3 +49,4 @@ def archiver_minio(version, racine=RACINE):
             chemin = os.path.join(dossier, nom)
             client.fput_object(BUCKET, os.path.relpath(chemin, racine).replace(os.sep, "/"), chemin)
     client.fput_object(BUCKET, f"{version}/metriques.json", os.path.join(racine, "courant.json"))
+    return True
